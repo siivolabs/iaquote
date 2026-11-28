@@ -7,7 +7,9 @@ import re
 import threading
 import time
 import unicodedata
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
+from email.utils import parsedate_to_datetime
 from html import unescape
 from typing import Any, Callable, Iterable
 from urllib.parse import quote
@@ -18,7 +20,28 @@ from bs4 import BeautifulSoup
 from .db import insert_product, table_columns, transaction, utcnow
 
 DEFAULT_SEARCH_URL = ""
-ACTIVE = ("pending", "queued", "running", "blocked", "cancelling")
+ACTIVE = ("pending", "queued", "running", "blocked", "paused", "cancelling")
+RUNNABLE = ("pending", "queued")
+NETWORK_BLOCK_REASONS = {
+    "forbidden",
+    "rate_limited",
+    "connection_error",
+    "timeout",
+    "source_unavailable",
+}
+
+
+class NetworkSafetyStop(RuntimeError):
+    """A remote-access failure that must open the persistent circuit breaker."""
+
+    def __init__(self, reason: str, message: str, retry_after: float | None = None):
+        super().__init__(message)
+        self.reason = reason
+        self.retry_after = retry_after
+
+
+_worker_guard = threading.Lock()
+_active_worker: threading.Thread | None = None
 
 
 def direct_search_url(code: str, base_url: str | None = None) -> str:
@@ -73,7 +96,7 @@ def extract_specs(html: str) -> dict[str, str]:
 
 def fetch_direct(code: str, designation: str, session: requests.Session | None = None) -> dict[str, Any]:
     client = session or requests.Session()
-    headers = {"User-Agent": os.getenv("HTTP_USER_AGENT", "IAQuote/0.3.2 (+catalog-enrichment)")}
+    headers = {"User-Agent": os.getenv("HTTP_USER_AGENT", "IAQuote/0.3.3 (+catalog-enrichment)")}
     url = direct_search_url(code)
     response = client.get(url, timeout=float(os.getenv("HTTP_TIMEOUT", "20")), allow_redirects=True, headers=headers)
     response.raise_for_status()
@@ -160,21 +183,30 @@ def create_bulk_job(codes: Iterable[str] | None = None, db_path: str | None = No
         selected = _eligible_codes(con, codes, retry_failed)
         if not selected:
             active = con.execute(
-                "SELECT id FROM enrichment_jobs WHERE status IN ('pending','queued','running','blocked','cancelling') ORDER BY id DESC LIMIT 1"
+                "SELECT id FROM enrichment_jobs WHERE status IN ('pending','queued','running','blocked','paused','cancelling') ORDER BY id DESC LIMIT 1"
             ).fetchone()
             return int(active["id"]) if active else None
         active = con.execute(
-            "SELECT id FROM enrichment_jobs WHERE status IN ('pending','queued','running','blocked','cancelling') ORDER BY id DESC LIMIT 1"
+            "SELECT id,status FROM enrichment_jobs WHERE status IN ('pending','queued','running','blocked','paused','cancelling') ORDER BY id DESC LIMIT 1"
         ).fetchone()
         if active:
             job_id = int(active["id"])
+            # A suspended task is immutable until an explicit resume. In particular,
+            # clicking “enrich all” must never bypass an open circuit breaker.
+            if active["status"] in ("blocked", "paused"):
+                return job_id
             for code in selected:
                 con.execute(
                     "INSERT OR IGNORE INTO enrichment_job_items(job_id,product_code,status) VALUES(?,?,'pending')",
                     (job_id, code),
                 )
             total = con.execute("SELECT COUNT(*) n FROM enrichment_job_items WHERE job_id=?", (job_id,)).fetchone()["n"]
-            con.execute("UPDATE enrichment_jobs SET total=?, status='pending', updated_at=? WHERE id=?", (total, now, job_id))
+            con.execute(
+                """UPDATE enrichment_jobs
+                   SET total=?, status=CASE WHEN status='running' THEN 'running' ELSE 'pending' END,
+                       updated_at=? WHERE id=?""",
+                (total, now, job_id),
+            )
             return job_id
         cur = con.execute(
             "INSERT INTO enrichment_jobs(status,total,created_at,updated_at) VALUES('pending',?,?,?)",
@@ -189,16 +221,139 @@ def create_bulk_job(codes: Iterable[str] | None = None, db_path: str | None = No
 
 
 def recover_interrupted_jobs(db_path: str | None = None) -> int:
+    """Pause interrupted workers; never resume network access on container start."""
     now = utcnow()
     with transaction(db_path) as con:
-        rows = con.execute("SELECT id FROM enrichment_jobs WHERE status IN ('running','blocked','cancelling')").fetchall()
+        rows = con.execute("SELECT id FROM enrichment_jobs WHERE status IN ('running','cancelling')").fetchall()
         for row in rows:
             con.execute(
                 "UPDATE enrichment_job_items SET status='pending', started_at=NULL WHERE job_id=? AND status='running'",
                 (row["id"],),
             )
-            con.execute("UPDATE enrichment_jobs SET status='pending', updated_at=? WHERE id=?", (now, row["id"]))
+            con.execute(
+                """UPDATE enrichment_jobs
+                   SET status='paused', block_reason='restart_recovery', blocked_at=?,
+                       last_error='Traitement interrompu par le redémarrage ; reprise manuelle requise.',
+                       updated_at=? WHERE id=?""",
+                (now, now, row["id"]),
+            )
     return len(rows)
+
+
+def _retry_after_seconds(response: requests.Response | None) -> float | None:
+    if response is None:
+        return None
+    value = str(response.headers.get("Retry-After") or "").strip()
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(value)
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            return max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds())
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+
+def _network_stop(exc: Exception) -> NetworkSafetyStop | None:
+    """Classify only failures that require all remote traffic to stop."""
+    message = f"{type(exc).__name__}: {exc}"[:1000]
+    if isinstance(exc, requests.HTTPError):
+        response = exc.response
+        status = response.status_code if response is not None else None
+        if status == 403:
+            return NetworkSafetyStop("forbidden", message)
+        if status == 429:
+            return NetworkSafetyStop("rate_limited", message, _retry_after_seconds(response))
+        if status is not None and status >= 500:
+            return NetworkSafetyStop("source_unavailable", message)
+        return None
+    if isinstance(exc, requests.Timeout):
+        return NetworkSafetyStop("timeout", message)
+    if isinstance(exc, requests.ConnectionError):
+        return NetworkSafetyStop("connection_error", message)
+    return None
+
+
+def _iso_after(seconds: float | None) -> str | None:
+    if seconds is None:
+        return None
+    return (datetime.now(timezone.utc) + timedelta(seconds=max(0.0, seconds))).replace(microsecond=0).isoformat()
+
+
+def _suspend_job(
+    job_id: int,
+    db_path: str | None,
+    *,
+    status: str,
+    reason: str,
+    message: str,
+    product_code: str | None = None,
+    resume_not_before: str | None = None,
+    requests_in_run: int | None = None,
+) -> None:
+    """Persist a safety stop and put an in-flight item back in the queue."""
+    now = utcnow()
+    with transaction(db_path) as con:
+        if product_code:
+            columns = table_columns(con, "enrichment_job_items")
+            assignments = ["status='pending'", "error=?", "started_at=NULL", "finished_at=NULL"]
+            values: list[Any] = [message]
+            if "processed_at" in columns:
+                assignments.append("processed_at=NULL")
+            values.extend([job_id, product_code])
+            con.execute(
+                f"UPDATE enrichment_job_items SET {', '.join(assignments)} WHERE job_id=? AND product_code=?",
+                values,
+            )
+        if requests_in_run is None:
+            con.execute(
+                """UPDATE enrichment_jobs
+                   SET status=?, last_error=?, block_reason=?, blocked_at=?,
+                       resume_not_before=?, updated_at=? WHERE id=?""",
+                (status, message, reason, now, resume_not_before, now, job_id),
+            )
+        else:
+            con.execute(
+                """UPDATE enrichment_jobs
+                   SET status=?, last_error=?, block_reason=?, blocked_at=?,
+                       resume_not_before=?, requests_in_run=?, updated_at=? WHERE id=?""",
+                (status, message, reason, now, resume_not_before, requests_in_run, now, job_id),
+            )
+
+
+def resume_bulk_job(job_id: int, db_path: str | None = None) -> dict[str, Any]:
+    """Explicitly close a circuit breaker, while honoring Retry-After."""
+    now_dt = datetime.now(timezone.utc)
+    with transaction(db_path) as con:
+        row = con.execute("SELECT * FROM enrichment_jobs WHERE id=?", (job_id,)).fetchone()
+        if not row:
+            raise ValueError("Tâche introuvable.")
+        if row["status"] not in ("blocked", "paused"):
+            raise ValueError("Cette tâche n'est pas suspendue.")
+        not_before = row["resume_not_before"]
+        if not_before:
+            try:
+                parsed = datetime.fromisoformat(str(not_before).replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                if parsed > now_dt:
+                    raise ValueError(f"Reprise refusée avant {not_before} (Retry-After).")
+            except ValueError as exc:
+                if str(exc).startswith("Reprise refusée"):
+                    raise
+        now = utcnow()
+        con.execute(
+            """UPDATE enrichment_jobs
+               SET status='pending', last_error=NULL, block_reason=NULL, blocked_at=NULL,
+                   resume_not_before=NULL, resumed_at=?, requests_in_run=0, updated_at=?
+               WHERE id=?""",
+            (now, now, job_id),
+        )
+    return get_bulk_job(job_id, db_path) or {}
 
 
 def _refresh_job(con, job_id: int) -> None:
@@ -219,13 +374,27 @@ def _refresh_job(con, job_id: int) -> None:
 
 def run_bulk_job(job_id: int, db_path: str | None = None,
                  fetcher: Callable[[str, str], dict[str, Any]] = fetch_direct,
-                 delay: float | None = None) -> dict[str, Any]:
-    pause = float(os.getenv("ENRICHMENT_DELAY_SECONDS", "2.5")) if delay is None else delay
+                  delay: float | None = None,
+                  batch_size: int | None = None) -> dict[str, Any]:
+    """Run sequentially and stop safely on the first remote-access refusal."""
+    pause = float(os.getenv("ENRICHMENT_DELAY_SECONDS", "15")) if delay is None else delay
+    limit = int(os.getenv("ENRICHMENT_BATCH_SIZE", "20")) if batch_size is None else batch_size
+    requests_this_run = 0
+    runnable = False
     with transaction(db_path) as con:
-        con.execute(
-            "UPDATE enrichment_jobs SET status='running', started_at=COALESCE(started_at,?), updated_at=? WHERE id=?",
-            (utcnow(), utcnow(), job_id),
-        )
+        current = con.execute("SELECT status FROM enrichment_jobs WHERE id=?", (job_id,)).fetchone()
+        if not current:
+            return {}
+        runnable = current["status"] in RUNNABLE
+        if runnable:
+            con.execute(
+                """UPDATE enrichment_jobs
+                   SET status='running', started_at=COALESCE(started_at,?), requests_in_run=0,
+                       updated_at=? WHERE id=?""",
+                (utcnow(), utcnow(), job_id),
+            )
+    if not runnable:
+        return get_bulk_job(job_id, db_path) or {}
     while True:
         with transaction(db_path) as con:
             item = con.execute(
@@ -247,10 +416,26 @@ def run_bulk_job(job_id: int, db_path: str | None = None,
         error = None
         try:
             result = fetcher(item["product_code"], item["designation"])
+            requests_this_run += 1
             status = str(result.get("status") or "review")
             save_enrichment(item["product_code"], result, db_path)
-        except Exception as exc:  # one failed product must not stop the job
+        except Exception as exc:
+            requests_this_run += 1
             error = f"{type(exc).__name__}: {exc}"[:1000]
+            safety_stop = _network_stop(exc)
+            if safety_stop:
+                _suspend_job(
+                    job_id,
+                    db_path,
+                    status="blocked",
+                    reason=safety_stop.reason,
+                    message=str(safety_stop),
+                    product_code=item["product_code"],
+                    resume_not_before=_iso_after(safety_stop.retry_after),
+                    requests_in_run=requests_this_run,
+                )
+                break
+            # A product-specific parser or data error remains isolated.
             save_enrichment(item["product_code"], {"status": "failed", "error": error}, db_path)
         with transaction(db_path) as con:
             finished = utcnow()
@@ -267,16 +452,53 @@ def run_bulk_job(job_id: int, db_path: str | None = None,
                        WHERE job_id=? AND product_code=?""",
                     (status, error, finished, job_id, item["product_code"]),
                 )
+            con.execute(
+                "UPDATE enrichment_jobs SET requests_in_run=?, updated_at=? WHERE id=?",
+                (requests_this_run, utcnow(), job_id),
+            )
             _refresh_job(con, job_id)
-        if pause:
+            pending = con.execute(
+                "SELECT COUNT(*) n FROM enrichment_job_items WHERE job_id=? AND status IN ('pending','queued')",
+                (job_id,),
+            ).fetchone()["n"]
+        if limit > 0 and requests_this_run >= limit and pending:
+            _suspend_job(
+                job_id,
+                db_path,
+                status="paused",
+                reason="batch_limit",
+                message=f"Lot prudent de {limit} requête(s) terminé ; reprise manuelle requise.",
+                requests_in_run=requests_this_run,
+            )
+            break
+        if pause and pending:
             time.sleep(pause)
     return get_bulk_job(job_id, db_path) or {}
 
 
-def start_bulk_job(job_id: int, db_path: str | None = None) -> threading.Thread:
-    thread = threading.Thread(target=run_bulk_job, args=(job_id, db_path), daemon=True, name=f"iaquote-enrich-{job_id}")
-    thread.start()
-    return thread
+def start_bulk_job(job_id: int, db_path: str | None = None) -> threading.Thread | None:
+    """Start at most one enrichment worker in this process."""
+    global _active_worker
+    job = get_bulk_job(job_id, db_path)
+    if not job or job["status"] not in RUNNABLE:
+        return None
+
+    def target() -> None:
+        global _active_worker
+        try:
+            run_bulk_job(job_id, db_path)
+        finally:
+            with _worker_guard:
+                if _active_worker is threading.current_thread():
+                    _active_worker = None
+
+    with _worker_guard:
+        if _active_worker is not None and _active_worker.is_alive():
+            return _active_worker
+        thread = threading.Thread(target=target, daemon=True, name=f"iaquote-enrich-{job_id}")
+        _active_worker = thread
+        thread.start()
+        return thread
 
 
 def catalog_stats(db_path: str | None = None) -> dict[str, int]:
@@ -297,7 +519,7 @@ def get_bulk_job(job_id: int | None = None, db_path: str | None = None) -> dict[
         if job_id is None:
             row = con.execute(
                 """SELECT * FROM enrichment_jobs
-                   ORDER BY CASE WHEN status IN ('pending','queued','running','blocked','cancelling') THEN 0 ELSE 1 END,
+                   ORDER BY CASE WHEN status IN ('pending','queued','running','blocked','paused','cancelling') THEN 0 ELSE 1 END,
                             id DESC LIMIT 1"""
             ).fetchone()
         else:
@@ -313,4 +535,14 @@ def get_bulk_job(job_id: int | None = None, db_path: str | None = None) -> dict[
         )]
     result["catalog"] = catalog_stats(db_path)
     result["percent"] = round((result["processed"] / result["total"] * 100), 1) if result["total"] else 0.0
+    result["can_resume"] = result.get("status") in ("blocked", "paused")
+    not_before = result.get("resume_not_before")
+    if result["can_resume"] and not_before:
+        try:
+            parsed = datetime.fromisoformat(str(not_before).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            result["can_resume"] = parsed <= datetime.now(timezone.utc)
+        except ValueError:
+            result["can_resume"] = False
     return result

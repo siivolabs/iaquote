@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 DEFAULT_DATABASE = "/data/devisia.sqlite"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -110,7 +110,13 @@ def _create_baseline(con: sqlite3.Connection) -> None:
                created_at TEXT NOT NULL,
                started_at TEXT,
                finished_at TEXT,
-               updated_at TEXT NOT NULL
+               updated_at TEXT NOT NULL,
+               last_error TEXT,
+               block_reason TEXT,
+               blocked_at TEXT,
+               resume_not_before TEXT,
+               resumed_at TEXT,
+               requests_in_run INTEGER NOT NULL DEFAULT 0
            )""",
         """CREATE TABLE IF NOT EXISTS enrichment_job_items (
                id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -305,10 +311,30 @@ def _migration_3_indexes(con: sqlite3.Connection) -> None:
         con.execute(statement)
 
 
+def _migration_4_network_safety(con: sqlite3.Connection) -> None:
+    """Persist circuit-breaker state without altering historical job data."""
+    _add_columns(
+        con,
+        "enrichment_jobs",
+        {
+            "last_error": "TEXT",
+            "block_reason": "TEXT",
+            "blocked_at": "TEXT",
+            "resume_not_before": "TEXT",
+            "resumed_at": "TEXT",
+            "requests_in_run": "INTEGER NOT NULL DEFAULT 0",
+        },
+    )
+    con.execute(
+        "UPDATE enrichment_jobs SET requests_in_run=COALESCE(requests_in_run,0)"
+    )
+
+
 MIGRATIONS = (
     (1, "add-current-columns", _migration_1_add_current_columns),
     (2, "backfill-legacy-values", _migration_2_backfill_legacy_values),
     (3, "ensure-indexes", _migration_3_indexes),
+    (4, "network-safety-circuit-breaker", _migration_4_network_safety),
 )
 
 

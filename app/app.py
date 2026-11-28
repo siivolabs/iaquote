@@ -1,4 +1,4 @@
-"""Flask application factory for IAQuote V0.3.2."""
+"""Flask application factory for IAQuote V0.3.3."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ from flask import Flask, jsonify, redirect, render_template, request, url_for
 from . import catalog, enrichment, quotes
 from .db import connect, database_path, init_db
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 
 
 def _bootstrap(db_path: str) -> None:
@@ -125,7 +125,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         job_id = enrichment.create_bulk_job(payload.get("codes"), db_path, bool(payload.get("retry_failed", True)))
         if job_id is None:
             return jsonify({"ok": True, "created": False, "message": "Aucune référence à traiter."})
-        if app.config["START_BACKGROUND_WORKER"] and not app.config["TESTING"]:
+        job = enrichment.get_bulk_job(job_id, db_path)
+        if (job and job["status"] in enrichment.RUNNABLE
+                and app.config["START_BACKGROUND_WORKER"] and not app.config["TESTING"]):
             enrichment.start_bulk_job(job_id, db_path)
         return jsonify({"ok": True, "created": True, "job": enrichment.get_bulk_job(job_id, db_path)}), 201
 
@@ -140,10 +142,24 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.post("/api/enrich/jobs/<int:job_id>/run")
     def api_run_job(job_id: int):
-        if not enrichment.get_bulk_job(job_id, db_path):
+        existing = enrichment.get_bulk_job(job_id, db_path)
+        if not existing:
             return _json_error("Tâche introuvable.", 404)
+        if existing["status"] in ("blocked", "paused"):
+            return _json_error("Tâche suspendue : utilisez la reprise contrôlée.", 409)
         job = enrichment.run_bulk_job(job_id, db_path, delay=0 if app.config["TESTING"] else None)
         return jsonify({"ok": True, "job": job})
+
+    @app.post("/api/enrich/jobs/<int:job_id>/resume")
+    def api_resume_job(job_id: int):
+        try:
+            job = enrichment.resume_bulk_job(job_id, db_path)
+        except ValueError as exc:
+            status = 404 if str(exc) == "Tâche introuvable." else 409
+            return _json_error(str(exc), status)
+        if app.config["START_BACKGROUND_WORKER"] and not app.config["TESTING"]:
+            enrichment.start_bulk_job(job_id, db_path)
+        return jsonify({"ok": True, "job": enrichment.get_bulk_job(job_id, db_path) or job})
 
     @app.post("/api/enrich/manual")
     def api_manual_enrichment():

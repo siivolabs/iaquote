@@ -1,10 +1,13 @@
 import json
 from dataclasses import dataclass
 
+import requests
+
 from app.db import transaction, utcnow
 from app.enrichment import (
     catalog_stats, create_bulk_job, direct_search_url, extract_specs, fetch_direct, get_bulk_job,
-    recover_interrupted_jobs, run_bulk_job, save_enrichment, title_match_score, title_matches,
+    recover_interrupted_jobs, resume_bulk_job, run_bulk_job, save_enrichment, title_match_score,
+    title_matches,
 )
 
 
@@ -106,7 +109,121 @@ def test_recover_interrupted_job(app):
         con.execute("UPDATE enrichment_jobs SET status='running' WHERE id=?", (job_id,))
         con.execute("UPDATE enrichment_job_items SET status='running' WHERE job_id=?", (job_id,))
     assert recover_interrupted_jobs(app.config["DATABASE_PATH"]) == 1
-    assert get_bulk_job(job_id, app.config["DATABASE_PATH"])["status"] == "pending"
+    recovered = get_bulk_job(job_id, app.config["DATABASE_PATH"])
+    assert recovered["status"] == "paused"
+    assert recovered["block_reason"] == "restart_recovery"
+    assert recovered["items"][0]["status"] == "pending"
+
+
+def _new_products(app, *codes):
+    now = utcnow()
+    with transaction(app.config["DATABASE_PATH"]) as con:
+        for code in codes:
+            con.execute(
+                "INSERT INTO products(code,designation,created_at,updated_at) VALUES(?,?,?,?)",
+                (code, f"Produit {code}", now, now),
+            )
+
+
+def _http_error(status, retry_after=None):
+    response = requests.Response()
+    response.status_code = status
+    response.url = "https://catalog.example/recherche/TEST"
+    if retry_after is not None:
+        response.headers["Retry-After"] = str(retry_after)
+    return requests.HTTPError(f"{status} remote response", response=response)
+
+
+def test_first_403_opens_circuit_and_preserves_all_items_pending(app):
+    _new_products(app, "A-403", "B-NOT-CALLED")
+    job_id = create_bulk_job(["A-403", "B-NOT-CALLED"], app.config["DATABASE_PATH"])
+    calls = []
+
+    def fetcher(code, _designation):
+        calls.append(code)
+        raise _http_error(403)
+
+    job = run_bulk_job(job_id, app.config["DATABASE_PATH"], fetcher=fetcher, delay=0, batch_size=0)
+    assert calls == ["A-403"]
+    assert job["status"] == "blocked" and job["block_reason"] == "forbidden"
+    assert job["processed"] == 0 and job["requests_in_run"] == 1
+    assert {item["status"] for item in job["items"]} == {"pending"}
+    with transaction(app.config["DATABASE_PATH"]) as con:
+        assert con.execute("SELECT 1 FROM enrichments WHERE product_code='A-403'").fetchone() is None
+
+
+def test_connection_error_opens_circuit_without_cascading_failures(app):
+    _new_products(app, "A-CONNECTION", "B-SAFE")
+    job_id = create_bulk_job(["A-CONNECTION", "B-SAFE"], app.config["DATABASE_PATH"])
+    calls = []
+
+    def fetcher(code, _designation):
+        calls.append(code)
+        raise requests.ConnectionError("connection refused")
+
+    job = run_bulk_job(job_id, app.config["DATABASE_PATH"], fetcher=fetcher, delay=0, batch_size=0)
+    assert calls == ["A-CONNECTION"]
+    assert job["status"] == "blocked" and job["block_reason"] == "connection_error"
+    assert job["failed"] == 0 and job["processed"] == 0
+
+
+def test_429_persists_retry_after_and_refuses_early_resume(app):
+    _new_products(app, "RATE-LIMITED")
+    job_id = create_bulk_job(["RATE-LIMITED"], app.config["DATABASE_PATH"])
+
+    def fetcher(_code, _designation):
+        raise _http_error(429, retry_after=120)
+
+    job = run_bulk_job(job_id, app.config["DATABASE_PATH"], fetcher=fetcher, delay=0, batch_size=0)
+    assert job["status"] == "blocked" and job["block_reason"] == "rate_limited"
+    assert job["resume_not_before"] and job["can_resume"] is False
+    try:
+        resume_bulk_job(job_id, app.config["DATABASE_PATH"])
+    except ValueError as exc:
+        assert "Retry-After" in str(exc)
+    else:
+        raise AssertionError("An early resume must be refused")
+
+
+def test_prudent_batch_requires_manual_resume(app):
+    _new_products(app, "BATCH-1", "BATCH-2")
+    job_id = create_bulk_job(["BATCH-1", "BATCH-2"], app.config["DATABASE_PATH"])
+    calls = []
+
+    def fetcher(code, designation):
+        calls.append(code)
+        return {"status": "verified", "source_url": f"https://x/fiche/{code}",
+                "source_title": designation, "confidence": 1, "specs": {}}
+
+    paused = run_bulk_job(job_id, app.config["DATABASE_PATH"], fetcher=fetcher, delay=0, batch_size=1)
+    assert len(calls) == 1
+    assert paused["status"] == "paused" and paused["block_reason"] == "batch_limit"
+    assert paused["processed"] == 1 and paused["can_resume"] is True
+
+    resumed = resume_bulk_job(job_id, app.config["DATABASE_PATH"])
+    assert resumed["status"] == "pending"
+    finished = run_bulk_job(job_id, app.config["DATABASE_PATH"], fetcher=fetcher, delay=0, batch_size=1)
+    assert finished["status"] == "finished" and finished["verified"] == 2
+
+
+def test_blocked_job_cannot_run_without_resume(app):
+    _new_products(app, "BLOCKED")
+    job_id = create_bulk_job(["BLOCKED"], app.config["DATABASE_PATH"])
+
+    def forbidden(_code, _designation):
+        raise _http_error(403)
+
+    blocked = run_bulk_job(job_id, app.config["DATABASE_PATH"], fetcher=forbidden, delay=0, batch_size=0)
+    calls = []
+    unchanged = run_bulk_job(
+        job_id,
+        app.config["DATABASE_PATH"],
+        fetcher=lambda code, designation: calls.append((code, designation)),
+        delay=0,
+        batch_size=0,
+    )
+    assert blocked["status"] == unchanged["status"] == "blocked"
+    assert calls == []
 
 
 def test_manual_enrichment_api(client):
@@ -117,3 +234,19 @@ def test_manual_enrichment_api(client):
 def test_current_job_api_contains_catalog(client):
     body = client.get("/api/enrich/jobs/current").get_json()
     assert body["catalog"]["total"] == 4
+
+
+def test_controlled_resume_api(client, app):
+    _new_products(app, "API-RESUME")
+    job_id = create_bulk_job(["API-RESUME"], app.config["DATABASE_PATH"])
+    with transaction(app.config["DATABASE_PATH"]) as con:
+        con.execute(
+            """UPDATE enrichment_jobs
+               SET status='blocked', block_reason='forbidden', blocked_at=?,
+                   last_error='HTTPError: 403 Forbidden' WHERE id=?""",
+            (utcnow(), job_id),
+        )
+    response = client.post(f"/api/enrich/jobs/{job_id}/resume")
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["ok"] is True and body["job"]["status"] == "pending"

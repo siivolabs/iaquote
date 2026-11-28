@@ -1,51 +1,59 @@
-# Validation de livraison — IAQuote V0.3.2
+# Validation de livraison — IAQuote V0.3.3
 
-Date : 22 novembre 2026
+Date : 24 novembre 2026
 
-## Incidents corrigés
+## Incident traité
 
-La base SQLite en production possède une table `enrichment_jobs` antérieure à
-V0.3.2, sans colonne `updated_at`. `POST /api/enrich/jobs` échouait donc avant
-même la création d'une tâche. Le démarrage applique maintenant une migration
-atomique qui ajoute et renseigne cette colonne, ainsi que les autres colonnes
-requises par V0.3.2.
+Lors d'un enrichissement global, les premières réponses HTTP 403 ont été suivies
+de refus de connexion. Le worker précédent isolait chaque exception par article et
+continuait donc à solliciter la source. Les refus réseau étaient enregistrés comme
+des échecs produit et la tâche produisait une cascade d'erreurs.
 
-La base SQLite créée par V0.3.1 possède une table `enrichment_job_items` identifiée par la clé composée `(job_id, product_code)` et sans colonne `id`. V0.3.2 utilisait pourtant `i.id` dans `get_bulk_job()` et dans le worker, ce qui provoquait :
+La V0.3.3 traite désormais ces événements comme un problème global d'accès à la
+source. Le premier 403, 429, refus de connexion, délai dépassé ou HTTP 5xx ouvre un
+disjoncteur persistant. La référence en cours revient à `pending`, les suivantes ne
+sont pas appelées, et la reprise doit être explicite.
 
-- une réponse HTTP 500 sur `/api/enrich/jobs/current` ;
-- l'échec de la page `/enrichment` ;
-- l'impossibilité de reprendre certaines anciennes tâches.
+## Contrôles exécutés sur la V0.3.3
 
-La livraison ne dépend plus de cette colonne. La lecture, le tri et les mises à jour utilisent uniquement les colonnes présentes dans les deux schémas. Aucune reconstruction de table et aucune suppression de données ne sont exécutées.
-
-## Contrôles exécutés
-
-- 38 tests de régression : réussis ;
-- migration d'un schéma V0.3.1 réel sans `enrichment_jobs.updated_at` : réussie ;
-- `POST /api/enrich/jobs` sur cette base : HTTP 201 ;
-- enrichissement de `S0111966` par code, redirection vers une fiche, extraction et écriture SQLite : réussi ;
-- seconde et troisième exécutions des migrations : aucune duplication et aucune perte ;
-- page `/enrichment` avec une ancienne tâche sans colonne `id` : HTTP 200 ;
-- API `/api/enrich/jobs/current` sur la même base : HTTP 200 et ancien élément retourné ;
-- reprise complète du worker sur le schéma V0.3.1 : réussie ;
-- démarrage sur un catalogue existant de 291 produits : 291 produits et ancienne erreur conservés ;
 - compilation de tous les fichiers Python : réussie ;
-- construction du wheel Python : réussie ;
-- modèles Jinja et feuille de style sombre inclus dans le wheel ;
-- import installable `from app import create_app` conservé ;
-- workflow GitHub Actions : tests avant construction, publication GHCR seulement sur `push` vers `main` ;
-- absence de base SQLite dans la livraison ;
-- absence de `DROP TABLE`, de suppression de lignes et de commande supprimant la base ou le volume dans le code d'exécution ;
-- absence du nom de l'enseigne dans les fichiers publiés.
+- contrôle syntaxique de `app/static/enrichment.js` avec Node.js : réussi ;
+- rendu Jinja de la page suspendue avec motif, erreur et bouton de reprise : réussi ;
+- migration d'une base au schéma historique vers le schéma 4 : réussie ;
+- conservation des données historiques et de `last_error` : vérifiée ;
+- migrations exécutées deux fois sans duplication ni perte : vérifiées ;
+- HTTP 403 simulé : une seule tentative, tâche `blocked`, deux références `pending`,
+  aucun enrichissement `failed` créé ;
+- refus de connexion simulé : arrêt sur la première référence, aucune cascade ;
+- HTTP 429 simulé : `Retry-After` persisté et reprise anticipée refusée ;
+- lot prudent simulé : pause après une requête, reprise manuelle, fin du lot suivant ;
+- appel direct du worker sur une tâche bloquée : aucune requête émise ;
+- redémarrage simulé pendant une tâche : passage à `paused` et reprise manuelle requise ;
+- construction du wheel `iaquote-0.3.3` : réussie ;
+- modèles Jinja, JavaScript et CSS présents dans le wheel : vérifiés.
+
+La suite de 38 tests de la V0.3.2 avait réussi sur l'archive source utilisée comme
+base. Six régressions de sécurité réseau ont été ajoutées. Le miroir Python de cet
+environnement ne fournissait pas Flask/Werkzeug ; la suite Pytest HTTP complète de
+la V0.3.3 n'a donc pas pu être relancée ici. Le workflow GitHub Actions inclus doit
+installer les dépendances réelles et exécuter `python -m pytest -q` avant toute
+construction ou publication de l'image. Une publication GHCR n'est pas considérée
+comme validée tant que ce workflow n'est pas vert.
+
+## Garanties de données
+
+- migration SQLite 4 additive et idempotente ;
+- aucun `DROP TABLE`, remplacement du fichier SQLite ou effacement du volume dans
+  le code d'exécution ;
+- fiches déjà vérifiées réutilisées ;
+- état du disjoncteur conservé dans `enrichment_jobs` (`block_reason`, `blocked_at`,
+  `resume_not_before`, `last_error`, `requests_in_run`) ;
+- anciens produits, enrichissements, tâches, erreurs et devis conservés.
 
 ## Périmètre réseau
 
-Les tests déterministes ne contactent aucun catalogue externe. La recherche directe par code est fournie par `CATALOG_SEARCH_BASE_URL` et requiert le marqueur `{code}` dans le modèle recommandé. Le contrôle facultatif de dix références se lance sur le NAS avec :
-
-```bash
-RUN_NETWORK_TESTS=1 python scripts/test_direct_catalog_search.py
-```
-
-## Environnement de validation
-
-Le miroir de paquets de l'environnement de fabrication ne proposait pas Flask. La suite complète a donc été exécutée avec un petit adaptateur compatible Flask placé hors du dépôt et absent de l'archive. Les 38 tests, y compris les routes, les modèles Jinja, les imports CSV, les devis et les régressions SQLite, ont réussi. GitHub Actions réinstalle Flask réel depuis `requirements-dev.txt` avant d'exécuter la même commande `python -m pytest -q`.
+Aucun catalogue externe n'a été contacté pendant cette validation. Les contrôles
+réseau utilisent des réponses simulées afin de ne pas créer de trafic ni risquer
+une nouvelle restriction. La cadence par défaut est de 15 secondes et le lot de
+20 requêtes, mais ces valeurs ne constituent pas une autorisation de la source.
+L'utilisation reste subordonnée aux modalités d'accès acceptées par son exploitant.

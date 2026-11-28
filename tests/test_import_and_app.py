@@ -15,7 +15,7 @@ def test_factory_creates_testing_app(tmp_path):
 def test_health(client):
     response = client.get("/api/health")
     assert response.status_code == 200
-    assert response.get_json() == {"status": "ok", "version": "0.3.2", "database": "ok"}
+    assert response.get_json() == {"status": "ok", "version": "0.3.3", "database": "ok"}
 
 
 def test_pages_return_200(client):

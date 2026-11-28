@@ -19,7 +19,7 @@ def main() -> int:
             print(ref["code"], result["status"], result.get("source_url", ""))
         except Exception as exc:
             print(ref["code"], "ERROR", exc)
-        time.sleep(float(os.getenv("ENRICHMENT_DELAY_SECONDS", "2.5")))
+        time.sleep(float(os.getenv("ENRICHMENT_DELAY_SECONDS", "15")))
     print(f"Result: {success}/{len(refs)} product pages found")
     return 0 if success == len(refs) else 1
 

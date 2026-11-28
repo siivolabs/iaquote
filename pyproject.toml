@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "iaquote"
-version = "0.3.2"
+version = "0.3.3"
 description = "Catalogue enrichi et devis fondés sur des fiches vérifiées"
 requires-python = ">=3.11"
 dependencies = [

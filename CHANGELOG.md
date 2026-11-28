@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.3 — disjoncteur réseau et reprise contrôlée
+
+- Limite l'enrichissement à un worker et une requête simultanée.
+- Porte le délai prudent par défaut à 15 secondes et limite chaque lot à 20 requêtes.
+- Suspend toute la tâche au premier HTTP 403, HTTP 429, refus de connexion,
+  dépassement de délai ou HTTP 5xx.
+- Respecte `Retry-After` et refuse une reprise trop précoce.
+- Replace la référence interrompue en attente au lieu de l'enregistrer comme un
+  échec produit ; aucune cascade d'erreurs réseau n'est créée.
+- Persiste dans SQLite le motif, l'erreur, la date de suspension et l'échéance de reprise.
+- Exige une reprise manuelle après un blocage, la fin d'un lot prudent ou un
+  redémarrage ayant interrompu le worker.
+- Ajoute le bouton de reprise contrôlée et le diagnostic de suspension dans l'interface.
+- Ajoute la migration additive de schéma 4, sans suppression ni remplacement de données.
+
 ## 0.3.2 — migrations automatiques des bases existantes
 
 - Corrige `table enrichment_jobs has no column named updated_at` sur les bases déjà en production.

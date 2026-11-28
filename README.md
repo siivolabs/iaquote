@@ -1,6 +1,28 @@
-# IAQuote V0.3.2
+# IAQuote V0.3.3
 
 IAQuote importe un catalogue CSV dans SQLite, enrichit chaque article à partir de son **code article**, puis n'autorise la création d'un devis qu'avec des fiches vérifiées.
+
+## Protection des accès réseau
+
+La V0.3.3 ajoute un disjoncteur persistant afin que l'enrichissement ne puisse
+plus provoquer une cascade de refus :
+
+- un seul worker et une seule requête à la fois ;
+- délai prudent configurable (15 secondes par défaut) ;
+- lots limités (20 requêtes par défaut), puis reprise manuelle ;
+- suspension immédiate au premier HTTP 403, HTTP 429, refus de connexion,
+  dépassement de délai ou HTTP 5xx ;
+- respect de `Retry-After` : le bouton de reprise reste désactivé avant l'échéance ;
+- la référence interrompue retourne à l'état `pending` et n'est pas comptée comme
+  produit introuvable ou en échec ;
+- un redémarrage du conteneur transforme une tâche interrompue en tâche `paused` ;
+  aucune reprise réseau n'est automatique ;
+- les fiches déjà vérifiées dans SQLite ne sont pas redemandées.
+
+L'état de suspension, son motif, la dernière erreur et une éventuelle échéance
+`Retry-After` sont conservés dans SQLite. La reprise s'effectue explicitement
+depuis l'onglet **Enrichissement** ou par `POST
+/api/enrich/jobs/<id>/resume`.
 
 ## Correctifs de compatibilité SQLite
 
@@ -45,7 +67,8 @@ pour `S0111966`.
 - recherche directe par code via `CATALOG_SEARCH_BASE_URL` ;
 - suivi des redirections, comparaison titre/désignation et extraction de caractéristiques ;
 - stockage de la source, du titre, du score, des caractéristiques et des erreurs ;
-- traitements séquentiels temporisés, reprise après redémarrage et isolation des erreurs ;
+- traitements séquentiels temporisés, lots prudents et reprise manuelle contrôlée ;
+- disjoncteur réseau persistant sur 403, 429, erreurs de connexion, délais et 5xx ;
 - statistiques globales basées sur le catalogue, sans tâche trompeuse `0/0` ;
 - migrations SQLite uniquement additives ;
 - interface sombre ;
@@ -82,7 +105,7 @@ python run.py
 Ouvrir <http://127.0.0.1:8094>. Le contrôle de santé est disponible sur `/api/health` et doit renvoyer :
 
 ```json
-{"database":"ok","status":"ok","version":"0.3.2"}
+{"database":"ok","status":"ok","version":"0.3.3"}
 ```
 
 ## Publication dans `siivolabs/iaquote`
@@ -90,7 +113,7 @@ Ouvrir <http://127.0.0.1:8094>. Le contrôle de santé est disponible sur `/api/
 L'archive contient un dossier `iaquote/` représentant la racine complète du dépôt.
 
 ```bash
-unzip iaquote-v0.3.2-migrations-complet.zip
+unzip iaquote-v0.3.3-securite-reseau-complet.zip
 cd iaquote
 git init                         # uniquement pour un nouveau clone vide
 git add .
@@ -118,7 +141,8 @@ Variables principales :
 ```env
 DATABASE_PATH=/data/devisia.sqlite
 CATALOG_SEARCH_BASE_URL=https://catalogue.example/recherche/{code}
-ENRICHMENT_DELAY_SECONDS=2.5
+ENRICHMENT_DELAY_SECONDS=15
+ENRICHMENT_BATCH_SIZE=20
 HTTP_TIMEOUT=20
 ```
 
