@@ -1,0 +1,11 @@
+{% extends 'base.html' %}{% block title %}Nouveau devis · IAQuote{% endblock %}{% block content %}
+<section class="page-head"><div><span class="eyebrow">ASSISTANT COMMERCIAL</span><h1>Nouveau devis</h1><p>Décrivez librement le besoin. IAQuote recherche dans tout le catalogue, puis vérifie la réponse de Qwen.</p></div></section>
+<div class="grid form-layout"><form id="generation-form" class="card form-card">
+  <label>Nom du client <input name="customer_name" placeholder="Facultatif"></label>
+  <label>Besoins du client <textarea name="needs" rows="6" required placeholder="Ex. PC pour un joueur de 12 ans, Fortnite et Roblox en 1080p…"></textarea></label>
+  <div class="grid two"><label>Budget TTC maximal <div class="money"><input name="budget_ttc" inputmode="decimal" placeholder="900"><span>€</span></div></label><label>Contraintes <textarea name="constraints" rows="3" placeholder="Ex. processeur AMD, silencieux, Wi-Fi…"></textarea></label></div>
+  <button class="button primary wide" type="submit">Analyser et générer</button><p class="hint">Aucun devis ne sera enregistré si Ollama est indisponible ou si la configuration reste invalide.</p>
+</form>
+<aside class="card process"><h2>Processus sécurisé</h2><ol><li><span>1</span><div><b>Compréhension</b><small>Usage, budget et contraintes</small></div></li><li><span>2</span><div><b>Présélection intelligente</b><small>Produits pertinents de tout le catalogue</small></div></li><li><span>3</span><div><b>Génération Qwen3</b><small>Sélection et argumentaire</small></div></li><li><span>4</span><div><b>Validation IAQuote</b><small>Complétude, stock, budget, compatibilité</small></div></li><li><span>5</span><div><b>Correction ou échec explicite</b><small>Jamais de sélection arbitraire</small></div></li></ol></aside></div>
+<section id="generation-progress" class="card progress-card hidden" aria-live="polite"><div class="card-head"><div><span id="progress-status" class="badge running">EN COURS</span><h2 id="progress-title">Préparation de la génération</h2></div><b id="progress-percent">2 %</b></div><div class="progress"><i id="progress-bar" style="width:2%"></i></div><p id="progress-detail" class="muted">Initialisation de la demande…</p><div id="progress-error" class="alert error hidden"></div></section>
+{% endblock %}

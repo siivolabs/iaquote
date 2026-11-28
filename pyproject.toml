@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "iaquote"
-version = "0.4.1"
-description = "Assistant local de création de propositions commerciales"
+version = "0.4.2"
+description = "Assistant local de préparation de propositions commerciales"
 requires-python = ">=3.11"
 dependencies = [
   "Flask>=3.0,<4",
@@ -21,9 +21,6 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 include = ["app*"]
-
-[tool.setuptools.package-data]
-app = ["templates/*.html", "static/*.css", "static/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

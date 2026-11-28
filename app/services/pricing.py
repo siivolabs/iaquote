@@ -1,23 +1,27 @@
 from __future__ import annotations
 
-from typing import Iterable
 
-
-def calculate(lines: Iterable[dict]) -> dict:
-    total_ttc = sum(float(line["line_total_ttc"]) for line in lines if not line.get("included_by_pack"))
-    revenue_ht = sum(float(line["line_total_ttc"]) / (1 + float(line.get("vat_rate", 20)) / 100) for line in lines if not line.get("included_by_pack"))
-    costs = [line.get("line_purchase_ht") for line in lines if not line.get("included_by_pack")]
-    known_costs = all(cost is not None for cost in costs)
-    purchase = sum(float(cost) for cost in costs if cost is not None) if known_costs else None
-    gross = revenue_ht - purchase if purchase is not None else None
-    markup = (gross / revenue_ht * 100) if gross is not None and revenue_ht else None
-    margin = (gross / purchase * 100) if gross is not None and purchase else None
+def calculate(lines: list[dict]) -> dict:
+    total_ttc = sum(float(line.get("sale_price_ttc") or line.get("price") or 0) * float(line.get("quantity") or 1) for line in lines)
+    revenue_ht = total_ttc / 1.2
+    costs: list[float] = []
+    unknown = False
+    for line in lines:
+        cost = line.get("purchase_price_ht")
+        if cost is None and line.get("article_type") == "service":
+            cost = 0.0
+        if cost is None:
+            unknown = True
+        else:
+            costs.append(float(cost) * float(line.get("quantity") or 1))
+    purchase_total = None if unknown else sum(costs)
+    gross = None if purchase_total is None else revenue_ht - purchase_total
+    markup = None if gross is None or purchase_total == 0 else gross / purchase_total * 100
+    margin = None if gross is None or revenue_ht == 0 else gross / revenue_ht * 100
     return {
-        "total_ttc": round(total_ttc, 2),
-        "revenue_ht": round(revenue_ht, 2),
-        "purchase_total_ht": round(purchase, 2) if purchase is not None else None,
-        "gross_margin_ht": round(gross, 2) if gross is not None else None,
-        "markup_rate": round(markup, 2) if markup is not None else None,
-        "margin_rate": round(margin, 2) if margin is not None else None,
-        "cost_complete": known_costs,
+        "total_ttc": round(total_ttc, 2), "revenue_ht": round(revenue_ht, 2),
+        "purchase_total_ht": None if purchase_total is None else round(purchase_total, 2),
+        "gross_margin_ht": None if gross is None else round(gross, 2),
+        "markup_rate": None if markup is None else round(markup, 2),
+        "margin_rate": None if margin is None else round(margin, 2),
     }

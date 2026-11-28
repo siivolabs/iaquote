@@ -1,28 +1,36 @@
-# IAQuote 0.4.1
+# IAQuote 0.4.2
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.1 conserve le catalogue universel de la 0.4.0 (matériel, logiciel, prestation, pack), les caractéristiques JSON dynamiques, les connaissances complémentaires facultatives, la génération avec Qwen3/Ollama, les alternatives, la comparaison et les vues vendeur/client séparées. Elle corrige la compatibilité Docker avec les volumes historiques.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.2 fiabilise le cœur de génération sans remplacer la base SQLite, les identifiants, les tables historiques ni les fonctionnalités 0.4.1.
+
+## Fiabilité de génération
+
+- présélection contextuelle sur tout le catalogue disponible, avec couverture des rôles indispensables ;
+- application des contraintes explicites (AMD/Intel, budget, usages) ;
+- validation de la complétude, du stock, du budget et des incompatibilités déterministes ;
+- deux demandes de correction à Qwen3 avant de déclarer la proposition invalide ;
+- aucun fallback commercial : une indisponibilité Ollama ou une réponse invalide ne crée aucune ligne dans `proposals_v4` ;
+- suivi progressif et diagnostic persistant dans la nouvelle table additive `generation_runs_v4` ;
+- trois arguments commerciaux obligatoires et adaptés à la demande.
+
+## Compatibilité
+
+- `DATABASE_PATH=/data/devisia.sqlite` inchangé ;
+- utilisateur Docker historique `10001:0` inchangé ;
+- volume externe `iaquote_iaquote_data` monté sur `/data` ;
+- tables `products`, `quotes`, `quote_requests_v4`, `proposals_v4`, `proposal_lines_v4`, `pack_items`, enrichissements et données existantes conservées ;
+- migration additive et idempotente vers le schéma 7 ;
+- aucune base SQLite incluse dans le dépôt ou l'archive.
 
 ## Déploiement
 
-1. Sauvegarder puis conserver le volume Docker existant contenant `/data/devisia.sqlite`.
-2. Construire/publier l'image ou laisser la CI publier `ghcr.io/siivolabs/iaquote:latest`.
-3. Déployer `compose.yml` dans Dockge.
-4. Ne jamais supprimer le volume `iaquote_data` pendant une mise à niveau.
+1. Sauvegarder le volume `iaquote_iaquote_data`.
+2. Publier le contenu de cette archive à la racine du dépôt.
+3. Attendre la réussite de la CI et la publication de l'image.
+4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
+5. Ne pas supprimer le volume et ne pas modifier ses permissions.
+6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-La migration est additive et idempotente. Elle conserve toutes les tables et colonnes existantes, ajoute le schéma V0.4.x et ne remplace aucune correction manuelle par un import CSV. L'image et le fichier Compose utilisent explicitement l'identité historique `10001:0`; aucune modification des droits du volume 0.3.x n'est nécessaire.
-
-## Variables principales
-
-- `DATABASE_PATH=/data/devisia.sqlite`
-- `OLLAMA_BASE_URL=http://host.docker.internal:11434`
-- `OLLAMA_MODEL=qwen3:32b`
-- `OLLAMA_TIMEOUT_SECONDS=180`
-- `ENRICHMENT_DELAY_SECONDS=30`
-- `ENRICHMENT_BATCH_SIZE=0` (`0` = pas de limite de lot)
-- `ENRICHMENT_URL_TEMPLATE` vide par défaut
-- `ENRICHMENT_ALLOWED_HOSTS` liste séparée par des virgules
-
-L'enrichissement sortant est désactivé tant qu'aucun modèle d'URL et aucun hôte autorisé ne sont configurés. Les refus HTTP 403/429 et les erreurs réseau suspendent immédiatement la tâche.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.2"}`.
 
 ## Développement
 
@@ -33,15 +41,3 @@ pip install -e '.[test]'
 pytest
 flask --app 'app:create_app' run --host 0.0.0.0 --port 8094
 ```
-
-## Santé
-
-```bash
-curl -sS http://127.0.0.1:8094/api/health
-```
-
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.1"}`.
-
-## Calcul des coûts des prestations
-
-Une prestation créée sans prix d'achat fournisseur est considérée comme ayant un coût direct d'achat nul dans une proposition. Les articles matériels, logiciels et packs conservent au contraire un coût inconnu lorsque leur prix d'achat HT n'est pas renseigné. Ainsi, le mode de repli hors ligne peut enregistrer une marge globale pour un PC assemblé comprenant une prestation de montage, sans masquer un coût produit réellement manquant.

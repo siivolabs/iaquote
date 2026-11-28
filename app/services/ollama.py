@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+import time
 
 import requests
 
 
 class OllamaError(RuntimeError):
-    pass
+    def __init__(self, message: str, kind: str = "ollama_error", duration_ms: int | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.duration_ms = duration_ms
 
 
 def _extract_json(text: str) -> dict:
@@ -29,16 +32,15 @@ def _extract_json(text: str) -> dict:
                 return data
         except ValueError:
             continue
-    raise OllamaError("La réponse du modèle ne contient pas d'objet JSON exploitable.")
+    raise OllamaError("La réponse du modèle ne contient pas d'objet JSON exploitable.", "invalid_json")
 
 
 def generate_json(config: dict, system: str, prompt: str) -> dict:
+    started = time.monotonic()
     url = f"{config['OLLAMA_BASE_URL']}/api/chat"
     payload = {
-        "model": config["OLLAMA_MODEL"],
-        "stream": False,
-        "format": "json",
-        "options": {"temperature": 0.2, "num_ctx": 32768},
+        "model": config["OLLAMA_MODEL"], "stream": False, "format": "json",
+        "options": {"temperature": 0.15, "num_ctx": 32768},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
     }
     try:
@@ -46,25 +48,26 @@ def generate_json(config: dict, system: str, prompt: str) -> dict:
         response.raise_for_status()
         body = response.json()
         return _extract_json(((body.get("message") or {}).get("content") or body.get("response") or ""))
+    except requests.Timeout as exc:
+        raise OllamaError("Ollama n'a pas répondu avant l'expiration du délai.", "timeout", int((time.monotonic()-started)*1000)) from exc
+    except requests.ConnectionError as exc:
+        raise OllamaError("Ollama est indisponible ou inaccessible.", "connection", int((time.monotonic()-started)*1000)) from exc
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else "?"
+        raise OllamaError(f"Ollama a retourné une erreur HTTP {status}.", "http", int((time.monotonic()-started)*1000)) from exc
     except (requests.RequestException, ValueError, TypeError) as exc:
-        raise OllamaError(str(exc)) from exc
+        raise OllamaError(str(exc), "protocol", int((time.monotonic()-started)*1000)) from exc
 
 
 def classify_article(config: dict, designation: str, category: str, technical: dict) -> str:
-    classification_config = dict(config)
-    classification_config["OLLAMA_TIMEOUT_SECONDS"] = min(float(config.get("OLLAMA_TIMEOUT_SECONDS", 180)), 15.0)
-    data = generate_json(
-        classification_config,
-        "Classe un article de catalogue. Réponds uniquement en JSON.",
-        json.dumps({
-            "designation": designation,
-            "categorie": category,
-            "caracteristiques": technical,
-            "types_autorises": ["hardware", "software", "service", "pack"],
-            "format": {"article_type": "hardware|software|service|pack"},
-        }, ensure_ascii=False),
-    )
+    cfg = dict(config)
+    cfg["OLLAMA_TIMEOUT_SECONDS"] = min(float(config.get("OLLAMA_TIMEOUT_SECONDS", 180)), 15.0)
+    data = generate_json(cfg, "Classe un article de catalogue. Réponds uniquement en JSON.", json.dumps({
+        "designation": designation, "categorie": category, "caracteristiques": technical,
+        "types_autorises": ["hardware", "software", "service", "pack"],
+        "format": {"article_type": "hardware|software|service|pack"},
+    }, ensure_ascii=False))
     value = str(data.get("article_type") or "")
     if value not in {"hardware", "software", "service", "pack"}:
-        raise OllamaError("Classification invalide.")
+        raise OllamaError("Classification invalide.", "invalid_output")
     return value

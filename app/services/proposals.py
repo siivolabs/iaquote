@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import re
+import time
 from collections import defaultdict
-from typing import Any
+from typing import Callable
 
 from .catalog import effective_technical, normalize_key
 from .compatibility import check as check_compatibility
@@ -10,49 +12,97 @@ from .ollama import OllamaError, generate_json
 from .pricing import calculate
 from ..db import utcnow
 
-SYSTEM_PROMPT = """Tu es le moteur de sélection d'IAQuote. Tu construis une proposition à partir EXCLUSIVEMENT des codes du catalogue fourni. Tu exploites la demande, le budget, les stocks distincts, les caractéristiques JSON et les connaissances complémentaires. Priorité: adéquation client, compatibilité, budget, puis rentabilité. Un stock boutique positif signifie disponible immédiatement; un stock central positif signifie seulement potentiellement commandable. Une fiche externe introuvable n'interdit pas un article en stock, mais toute compatibilité critique inconnue doit être signalée. Un pack remplace ses éléments inclus: ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
+
+SYSTEM_PROMPT = """Tu es le moteur de sélection d'IAQuote. Tu construis une proposition à partir EXCLUSIVEMENT des codes du catalogue fourni.
+Respecte impérativement la demande, les contraintes de marque et le budget TTC. Pour un PC, fournis une configuration réellement fonctionnelle et complète : processeur, carte mère compatible, mémoire, stockage, alimentation, boîtier et carte graphique lorsqu'elle est nécessaire à l'usage. N'ajoute ni écran ni périphérique sauf demande explicite. Exploite les caractéristiques et connaissances fournies. Un stock boutique positif signifie disponible immédiatement ; un stock central positif signifie potentiellement commandable. Ne choisis aucun article sans stock, sauf logiciel, prestation ou pack. Un pack remplace ses éléments inclus : ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes adaptés au client) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
+
+
+ROLE_TOKENS = [
+    ("motherboard", ("carte mere", "motherboard", "mainboard")),
+    ("gpu", ("carte graphique", "geforce", "radeon", " gpu ", "rtx ", "rx ")),
+    ("cpu", ("processeur", " cpu ", "ryzen", "core i", "athlon")),
+    ("ram", ("memoire", " ram ", "ddr4", "ddr5", "dimm")),
+    ("storage", (" ssd ", "disque", "stockage", "nvme", "hdd")),
+    ("psu", ("alimentation", "power supply", " psu ", "bloc alim")),
+    ("case", ("boitier", "chassis", "tour pc")),
+    ("cooler", ("ventirad", "watercooling", "refroidissement", "cooler", " aio ")),
+    ("os", (" windows ", "systeme exploitation", "licence os")),
+    ("assembly", ("montage", "assemblage", "installation")),
+]
 
 
 def _role(row: dict) -> str:
     text = f" {normalize_key(str(row.get('designation','')) + ' ' + str(row.get('category','')))} "
-    groups = [
-        ("cpu", (" processeur ", " cpu ", " ryzen ", " core i")),
-        ("motherboard", (" carte mere ", " motherboard ")),
-        ("ram", (" memoire ", " ram ", " ddr4 ", " ddr5 ")),
-        ("gpu", (" carte graphique ", " geforce ", " radeon ", " gpu ")),
-        ("storage", (" ssd ", " disque ", " stockage ", " nvme ")),
-        ("psu", (" alimentation ", " power supply ", " psu ")),
-        ("case", (" boitier ", " chassis ")),
-        ("cooler", (" ventirad ", " watercooling ", " refroidissement ", " cooler ", " aio ")),
-        ("os", (" windows ", " systeme exploitation ")),
-    ]
-    for role, tokens in groups:
+    for role, tokens in ROLE_TOKENS:
         if any(token in text for token in tokens):
             return role
-    return row.get("article_type", "other")
+    return str(row.get("article_type") or "other")
 
 
-def _candidate_rows(con, limit_per_group: int = 10) -> list[dict]:
-    rows = [dict(r) for r in con.execute(
-        """SELECT * FROM products WHERE active=1 AND commercial_status!='retired'
-           AND (article_type IN ('service','software','pack') OR stock_shop>0 OR stock_central>0)
-           ORDER BY (stock_shop>0) DESC, (stock_central>0) DESC, sales_28d DESC, sale_price_ttc ASC"""
-    )]
-    grouped: dict[str, list] = defaultdict(list)
+def _available(row: dict) -> bool:
+    return row.get("article_type") in {"service", "software", "pack"} or float(row.get("stock_shop") or 0) > 0 or float(row.get("stock_central") or 0) > 0
+
+
+def _request_profile(needs: str, constraints: str) -> dict:
+    text = normalize_key(f"{needs} {constraints}")
+    pc = any(token in f" {text} " for token in (" pc ", " ordinateur ", " gaming ", " config ", " tour ", " fortnite ", " roblox ", " dofus "))
+    gaming = any(token in text for token in ("jeu", "gaming", "gamer", "fortnite", "roblox", "dofus", "minecraft"))
+    dedicated_gpu = gaming and not any(token in text for token in ("sans carte graphique", "gpu integre", "graphique integre"))
+    brand = "amd" if re.search(r"\bamd\b|\bryzen\b", text) else "intel" if re.search(r"\bintel\b|\bcore i", text) else None
+    required = ["cpu", "motherboard", "ram", "storage", "psu", "case"] if pc else []
+    if pc and dedicated_gpu:
+        required.append("gpu")
+    terms = {word for word in text.split() if len(word) >= 3}
+    return {"text": text, "pc": pc, "gaming": gaming, "brand": brand, "required_roles": required, "terms": terms}
+
+
+def _candidate_score(row: dict, profile: dict, budget: float | None) -> float:
+    role = _role(row)
+    haystack = normalize_key(" ".join(str(row.get(k) or "") for k in ("designation", "category", "brand", "knowledge_text", "technical_json", "manual_technical_json")))
+    score = min(float(row.get("stock_shop") or 0), 5) * 12 + min(float(row.get("stock_central") or 0), 5) * 3
+    score += min(float(row.get("sales_28d") or 0), 100) * 0.2
+    score += sum(6 for term in profile["terms"] if term in haystack)
+    if role in profile["required_roles"]:
+        score += 45
+    if profile["brand"] and role == "cpu":
+        score += 120 if profile["brand"] in haystack else -250
+    price = float(row.get("sale_price_ttc") or row.get("price") or 0)
+    if budget and price > budget:
+        score -= 100
+    if row.get("external_status") in {"verified", "found"}:
+        score += 5
+    return score
+
+
+def _candidate_rows(con, needs: str = "", budget: float | None = None, constraints: str = "", limit_per_group: int = 18) -> list[dict]:
+    rows = [dict(r) for r in con.execute("""SELECT * FROM products
+        WHERE active=1 AND COALESCE(commercial_status,'active')!='retired'
+        ORDER BY (COALESCE(stock_shop,0)>0) DESC, (COALESCE(stock_central,0)>0) DESC, COALESCE(sales_28d,0) DESC""")]
+    rows = [row for row in rows if _available(row)]
+    profile = _request_profile(needs, constraints)
+    grouped: dict[str, list[tuple[float, dict]]] = defaultdict(list)
     for row in rows:
-        role = _role(row)
-        if len(grouped[role]) < limit_per_group:
-            grouped[role].append(row)
-    candidates = []
-    for role_rows in grouped.values():
-        candidates.extend(role_rows)
-    return candidates[:160]
+        grouped[_role(row)].append((_candidate_score(row, profile, budget), row))
+    selected: list[dict] = []
+    seen: set[str] = set()
+    ordered_roles = profile["required_roles"] + [r for r in grouped if r not in profile["required_roles"]]
+    for role in ordered_roles:
+        ranked = sorted(grouped.get(role, []), key=lambda pair: (-pair[0], float(pair[1].get("sale_price_ttc") or pair[1].get("price") or 0)))
+        for _, row in ranked[:limit_per_group]:
+            if row["code"] not in seen:
+                selected.append(row); seen.add(row["code"])
+    # Include a small global relevance tail for accessories explicitly requested by the client.
+    for _, row in sorted(((_candidate_score(r, profile, budget), r) for r in rows), key=lambda pair: -pair[0])[:30]:
+        if row["code"] not in seen:
+            selected.append(row); seen.add(row["code"])
+    return selected[:220]
 
 
 def _compact(row: dict) -> dict:
     return {
-        "code": row["code"], "designation": row["designation"], "type": row["article_type"],
-        "role": _role(row), "marque": row.get("brand") or "", "prix_ttc": row.get("sale_price_ttc") or row.get("price") or 0,
+        "code": row["code"], "designation": row["designation"], "type": row.get("article_type"),
+        "role": _role(row), "marque": row.get("brand") or "",
+        "prix_ttc": row.get("sale_price_ttc") if row.get("sale_price_ttc") is not None else row.get("price") or 0,
         "cout_achat_ht": row.get("purchase_price_ht"), "stock_boutique": row.get("stock_shop") or 0,
         "stock_central": row.get("stock_central") or 0, "statut_commercial": row.get("commercial_status"),
         "fiche_externe": row.get("external_status"), "caracteristiques": effective_technical(_DictRow(row)),
@@ -65,102 +115,36 @@ class _DictRow(dict):
         return super().keys()
 
 
-def _prompt(needs: str, budget: float | None, constraints: str, candidates: list[dict], variant: str = "main", parent: list[dict] | None = None) -> str:
+def _prompt(needs: str, budget: float | None, constraints: str, candidates: list[dict], variant: str = "main", parent: list[dict] | None = None, errors: list[str] | None = None) -> str:
     request = {"besoins": needs, "budget_ttc_max": budget, "contraintes": constraints, "variante_demandee": variant}
     if parent:
         request["proposition_source"] = [{"code": r["product_code"], "quantity": r["quantity"]} for r in parent]
-    return json.dumps({"demande": request, "catalogue_candidat": [_compact(r) for r in candidates]}, ensure_ascii=False)
-
-
-def _pick_cheapest(rows: list[dict], role: str, brand: str | None = None, contains: str | None = None):
-    matches = [r for r in rows if _role(r) == role]
-    if brand:
-        matches = [r for r in matches if brand.lower() in (r.get("brand") or r.get("designation") or "").lower()]
-    if contains:
-        matches = [r for r in matches if contains.lower() in (r.get("designation") or "").lower()]
-    return min(matches, key=lambda r: float(r.get("sale_price_ttc") or 0), default=None)
-
-
-def _pick_priciest(rows: list[dict], role: str):
-    matches = [r for r in rows if _role(r) == role]
-    return max(matches, key=lambda r: float(r.get("sale_price_ttc") or 0), default=None)
-
-
-def _fallback_selection(candidates: list[dict], needs: str, budget: float | None, variant: str = "main", parent: list[dict] | None = None) -> dict:
-    chosen: list[dict] = []
-    if parent:
-        by_code = {r["code"]: r for r in candidates}
-        chosen = [by_code[p["product_code"]] for p in parent if p["product_code"] in by_code]
-    if not chosen:
-        for role in ("cpu", "motherboard", "ram", "gpu", "storage", "psu", "case", "cooler"):
-            item = _pick_cheapest(candidates, role)
-            if item:
-                chosen.append(item)
-        lower = normalize_key(needs)
-        if any(x in lower for x in ("monte", "montage", "assemble", "pret a l emploi")):
-            service = _pick_cheapest(candidates, "service")
-            if service:
-                chosen.append(service)
-        if "windows" in lower:
-            software = _pick_cheapest(candidates, "os")
-            if software:
-                chosen.append(software)
-    if variant == "cheaper":
-        chosen = [(_pick_cheapest(candidates, _role(item)) or item) for item in chosen]
-    elif variant == "performance":
-        chosen = [(_pick_priciest(candidates, _role(item)) or item) if _role(item) in {"cpu", "gpu", "ram", "storage"} else item for item in chosen]
-    elif variant in {"amd", "intel"}:
-        desired = variant
-        previous_platform = [item for item in chosen if _role(item) in {"cpu", "motherboard"}]
-        chosen = [item for item in chosen if _role(item) not in {"cpu", "motherboard"}]
-        cpu = _pick_cheapest(candidates, "cpu", brand=desired)
-        board = _pick_cheapest(candidates, "motherboard", brand=desired)
-        if board is None:
-            board = next((item for item in previous_platform if _role(item) == "motherboard"), None)
-        if cpu: chosen.insert(0, cpu)
-        if board: chosen.insert(1 if cpu else 0, board)
-    elif variant == "watercooling":
-        chosen = [item for item in chosen if _role(item) != "cooler"]
-        cooler = _pick_cheapest(candidates, "cooler", contains="water") or _pick_cheapest(candidates, "cooler", contains="aio")
-        if cooler: chosen.append(cooler)
-    elif variant == "aircooling":
-        chosen = [item for item in chosen if _role(item) != "cooler"]
-        cooler = _pick_cheapest(candidates, "cooler", contains="ventirad")
-        if cooler: chosen.append(cooler)
-    dedup = []
-    seen = set()
-    for item in chosen:
-        if item["code"] not in seen:
-            dedup.append(item); seen.add(item["code"])
-    if budget:
-        while len(dedup) > 1 and sum(float(r.get("sale_price_ttc") or 0) for r in dedup) > budget:
-            optional = next((r for r in reversed(dedup) if _role(r) in {"cooler", "service", "software"}), None)
-            if optional is None: break
-            dedup.remove(optional)
-    label = {"main": "Proposition principale", "cheaper": "Alternative économique", "performance": "Alternative plus performante", "amd": "Alternative AMD", "intel": "Alternative Intel", "watercooling": "Alternative avec watercooling", "aircooling": "Alternative sans watercooling"}.get(variant, "Alternative personnalisée")
-    return {
-        "title": label,
-        "summary": "Sélection déterministe produite sans réponse exploitable du modèle. Elle doit être contrôlée par le vendeur.",
-        "arguments": ["Sélection issue du catalogue disponible", "Budget et disponibilités recalculés par IAQuote", "Compatibilités critiques contrôlées séparément"],
-        "lines": [{"code": r["code"], "quantity": 1} for r in dedup],
-    }
+    payload = {"demande": request, "catalogue_candidat": [_compact(r) for r in candidates]}
+    if errors:
+        payload["correction_obligatoire"] = {"erreurs_precedentes": errors, "instruction": "Corrige toutes ces erreurs et renvoie un nouvel objet JSON complet."}
+    return json.dumps(payload, ensure_ascii=False)
 
 
 def _normalize_ai_output(data: dict, candidates: list[dict]) -> dict:
     valid = {row["code"] for row in candidates}
-    lines = []
+    lines, seen = [], set()
     for raw in data.get("lines") or []:
-        code = str(raw.get("code") or "").strip()
-        if code not in valid:
+        if not isinstance(raw, dict):
             continue
-        try: qty = max(0.01, min(float(raw.get("quantity") or 1), 100))
-        except (TypeError, ValueError): qty = 1
+        code = str(raw.get("code") or "").strip()
+        if code not in valid or code in seen:
+            continue
+        seen.add(code)
+        try:
+            qty = max(0.01, min(float(raw.get("quantity") or 1), 100))
+        except (TypeError, ValueError):
+            qty = 1
         lines.append({"code": code, "quantity": qty})
     if not lines:
         raise ValueError("Le modèle n'a sélectionné aucun code valide.")
     arguments = [str(x).strip() for x in (data.get("arguments") or []) if str(x).strip()][:3]
-    while len(arguments) < 3:
-        arguments.append("Proposition à confirmer avec le client.")
+    if len(arguments) != 3:
+        raise ValueError("Le modèle doit fournir exactement trois arguments commerciaux.")
     return {"title": str(data.get("title") or "Proposition IA")[:160], "summary": str(data.get("summary") or "")[:2000], "arguments": arguments, "lines": lines}
 
 
@@ -170,104 +154,115 @@ def _remove_pack_duplicates(con, lines: list[dict]) -> tuple[list[dict], list[st
     for pack in list(selected):
         for row in con.execute("SELECT item_code,quantity FROM pack_items WHERE pack_code=?", (pack,)):
             included[row["item_code"]] = pack
-    notes = []
-    normalized = []
-    seen = set()
+    notes, normalized = [], []
     for line in lines:
-        code = line["code"]
-        if code in seen:
-            continue
-        seen.add(code)
-        if code in included:
-            notes.append(f"{code} retiré : déjà inclus dans le pack {included[code]}.")
-            continue
-        normalized.append(line)
+        if line["code"] in included:
+            notes.append(f"{line['code']} retiré : déjà inclus dans le pack {included[line['code']]}")
+        else:
+            normalized.append(line)
     return normalized, notes
 
 
-def _load_products(con, line_specs: list[dict]) -> tuple[list[dict], list]:
-    lines, rows = [], []
-    for position, spec in enumerate(line_specs, start=1):
-        row = con.execute("SELECT * FROM products WHERE code=?", (spec["code"],)).fetchone()
+def _validate_selection(con, selection: dict, candidates: list[dict], needs: str, budget: float | None, constraints: str) -> tuple[list[str], list[dict], list[dict]]:
+    by_code = {row["code"]: row for row in candidates}
+    normalized, _ = _remove_pack_duplicates(con, selection["lines"])
+    chosen = []
+    errors: list[str] = []
+    for line in normalized:
+        row = by_code.get(line["code"])
         if not row:
+            errors.append(f"Code absent du catalogue candidat : {line['code']}")
             continue
-        qty = float(spec.get("quantity") or 1)
-        sale = float(row["sale_price_ttc"] or row["price"] or 0)
-        purchase = row["purchase_price_ht"]
-        # A service created manually commonly has no supplier purchase price:
-        # its direct purchase cost is therefore zero, not an unknown product
-        # cost.  Keeping ``None`` here made the whole proposal's financials
-        # indeterminate in offline/fallback mode as soon as assembly was
-        # selected.  Hardware, software and packs deliberately retain ``None``
-        # when their purchase cost is unknown so pricing.calculate() can still
-        # report incomplete cost data for those articles.
-        if purchase is None and row["article_type"] == "service":
-            purchase = 0.0
-        line_purchase = round(float(purchase) * qty, 2) if purchase is not None else None
-        lines.append({
-            "product_code": row["code"], "designation": row["designation"], "article_type": row["article_type"],
-            "quantity": qty, "unit_sale_ttc": sale, "unit_purchase_ht": purchase, "vat_rate": float(row["vat_rate"] or 20),
-            "line_total_ttc": round(sale * qty, 2), "line_purchase_ht": line_purchase,
-            "stock_shop": int(row["stock_shop"] or 0), "stock_central": int(row["stock_central"] or 0),
-            "included_by_pack": None, "position": position,
-            "technical_json": json.dumps(effective_technical(row), ensure_ascii=False), "knowledge_text": row["knowledge_text"] or "",
-            "image_url": row["image_url"] or "",
-        })
-        rows.append(row)
-    return lines, rows
+        copy = dict(row); copy["quantity"] = line["quantity"]
+        chosen.append(copy)
+        if not _available(copy):
+            errors.append(f"Article indisponible : {copy['code']}")
+    profile = _request_profile(needs, constraints)
+    roles = {_role(row) for row in chosen}
+    for role in profile["required_roles"]:
+        if role not in roles:
+            errors.append(f"Composant indispensable manquant : {role}")
+    if profile["brand"]:
+        cpus = [row for row in chosen if _role(row) == "cpu"]
+        if not cpus or profile["brand"] not in normalize_key(" ".join(str(cpus[0].get(k) or "") for k in ("brand", "designation"))):
+            errors.append(f"Contrainte processeur {profile['brand'].upper()} non respectée")
+    finance = calculate(chosen)
+    if budget is not None and finance["total_ttc"] > float(budget) + 0.01:
+        errors.append(f"Budget dépassé : {finance['total_ttc']:.2f} € TTC pour {float(budget):.2f} € maximum")
+    compatibility = check_compatibility(chosen, _role)
+    errors.extend(issue["message"] for issue in compatibility if issue["severity"] == "error")
+    return errors, chosen, compatibility
 
 
-def create_quote_and_proposal(con, config: dict, client_name: str, needs: str, budget: float | None, constraints: str) -> tuple[int, int]:
-    now = utcnow()
-    cur = con.execute("INSERT INTO quote_requests_v4(client_name,needs,budget_ttc,constraints_text,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)", (client_name, needs, budget, constraints, "generated", now, now))
-    quote_id = cur.lastrowid
-    proposal_id = generate_proposal(con, config, quote_id, needs, budget, constraints, "main")
-    con.execute("UPDATE proposals_v4 SET selected=1 WHERE id=?", (proposal_id,))
-    con.execute("UPDATE quote_requests_v4 SET selected_proposal_id=? WHERE id=?", (proposal_id, quote_id))
-    return quote_id, proposal_id
-
-
-def generate_proposal(con, config: dict, quote_id: int, needs: str, budget: float | None, constraints: str, variant: str, parent_id: int | None = None, custom_instruction: str = "") -> int:
-    candidates = _candidate_rows(con)
-    if not candidates:
-        raise ValueError("Le catalogue ne contient aucun article disponible.")
-    parent = [dict(r) for r in con.execute("SELECT * FROM proposal_lines_v4 WHERE proposal_id=? ORDER BY position", (parent_id,))] if parent_id else None
-    requested = custom_instruction or variant
-    ai_status = "qwen3"
-    try:
-        data = generate_json(config, SYSTEM_PROMPT, _prompt(needs, budget, constraints, candidates, requested, parent))
-        selection = _normalize_ai_output(data, candidates)
-    except (OllamaError, ValueError, KeyError, TypeError):
-        selection = _fallback_selection(candidates, needs, budget, variant, parent)
-        ai_status = "fallback"
-    line_specs, pack_notes = _remove_pack_duplicates(con, selection["lines"])
-    lines, rows = _load_products(con, line_specs)
-    if not lines:
-        raise ValueError("Aucune ligne exploitable n'a été produite.")
-    financials = calculate(lines)
-    compatibility = check_compatibility(rows)
-    if pack_notes:
-        compatibility["results"].extend({"severity": "ok", "rule": "pack_dedup", "message": note} for note in pack_notes)
-    now = utcnow()
-    cur = con.execute(
-        """INSERT INTO proposals_v4(quote_id,parent_id,variant_type,title,summary,arguments_json,total_ttc,revenue_ht,
-           purchase_total_ht,gross_margin_ht,markup_rate,margin_rate,compatibility_status,compatibility_json,ai_status,created_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (quote_id, parent_id, variant, selection["title"], selection["summary"], json.dumps(selection["arguments"], ensure_ascii=False),
-         financials["total_ttc"], financials["revenue_ht"], financials["purchase_total_ht"], financials["gross_margin_ht"],
-         financials["markup_rate"], financials["margin_rate"], compatibility["status"], json.dumps(compatibility["results"], ensure_ascii=False), ai_status, now),
-    )
-    proposal_id = cur.lastrowid
-    for line in lines:
-        columns = ",".join(line)
-        con.execute(f"INSERT INTO proposal_lines_v4(proposal_id,{columns}) VALUES(?,{','.join('?' for _ in line)})", (proposal_id, *line.values()))
+def _insert_proposal(con, quote_id: int, variant: str, parent_id: int | None, selection: dict, chosen: list[dict], compatibility: list[dict], attempts: int) -> int:
+    finance = calculate(chosen)
+    status = "error" if any(x["severity"] == "error" for x in compatibility) else "warning" if compatibility else "ok"
+    cur = con.execute("""INSERT INTO proposals_v4
+        (quote_id,parent_id,variant_type,title,summary,arguments_json,total_ttc,revenue_ht,purchase_total_ht,gross_margin_ht,markup_rate,margin_rate,compatibility_status,compatibility_json,ai_status,selected,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+        quote_id, parent_id, variant, selection["title"], selection["summary"], json.dumps(selection["arguments"], ensure_ascii=False),
+        finance["total_ttc"], finance["revenue_ht"], finance["purchase_total_ht"], finance["gross_margin_ht"], finance["markup_rate"], finance["margin_rate"],
+        status, json.dumps(compatibility, ensure_ascii=False), "ok" if attempts == 1 else "corrected", 1 if variant == "main" else 0, utcnow(),
+    ))
+    proposal_id = int(cur.lastrowid)
+    for row in chosen:
+        price = row.get("sale_price_ttc") if row.get("sale_price_ttc") is not None else row.get("price") or 0
+        con.execute("""INSERT INTO proposal_lines_v4
+            (proposal_id,product_code,quantity,designation_snapshot,sale_price_ttc,purchase_price_ht,line_total_ttc)
+            VALUES(?,?,?,?,?,?,?)""", (proposal_id, row["code"], row["quantity"], row["designation"], price, row.get("purchase_price_ht"), round(float(price)*float(row["quantity"]), 2)))
     return proposal_id
+
+
+def create_quote(con, customer_name: str, needs: str, budget: float | None, constraints: str) -> tuple[int, int]:
+    now = utcnow()
+    qid = int(con.execute("INSERT INTO quotes(customer_name,status,created_at) VALUES(?,?,?)", (customer_name, "draft", now)).lastrowid)
+    rid = int(con.execute("INSERT INTO quote_requests_v4(quote_id,customer_name,needs,budget_ttc,constraints,created_at) VALUES(?,?,?,?,?,?)", (qid, customer_name, needs, budget, constraints, now)).lastrowid)
+    return qid, rid
+
+
+def generate_proposal(con, config: dict, quote_id: int, needs: str, budget: float | None, constraints: str, variant: str = "main", parent_id: int | None = None, progress: Callable[[str, int, dict], None] | None = None) -> tuple[int, dict]:
+    started = time.monotonic()
+    notify = progress or (lambda stage, pct, meta: None)
+    notify("analyse", 12, {})
+    candidates = _candidate_rows(con, needs, budget, constraints, int(config.get("GENERATION_CANDIDATES_PER_ROLE", 18)))
+    if not candidates:
+        raise ValueError("Aucun article disponible ne correspond au catalogue exploitable.")
+    profile = _request_profile(needs, constraints)
+    missing_pool = [role for role in profile["required_roles"] if not any(_role(row) == role for row in candidates)]
+    if missing_pool:
+        raise ValueError("Le catalogue disponible ne contient pas les composants requis : " + ", ".join(missing_pool))
+    notify("preselection", 30, {"candidate_count": len(candidates)})
+    parent = [dict(r) for r in con.execute("SELECT * FROM proposal_lines_v4 WHERE proposal_id=?", (parent_id,))] if parent_id else None
+    errors: list[str] = []
+    max_attempts = 1 + int(config.get("OLLAMA_CORRECTION_ATTEMPTS", 2))
+    for attempt in range(1, max_attempts + 1):
+        notify("generation" if attempt == 1 else "correction", 35 + min(attempt, 3) * 15, {"attempt": attempt, "errors": errors})
+        data = generate_json(config, SYSTEM_PROMPT, _prompt(needs, budget, constraints, candidates, variant, parent, errors))
+        try:
+            selection = _normalize_ai_output(data, candidates)
+        except (ValueError, KeyError, TypeError) as exc:
+            errors = [str(exc)]
+            continue
+        notify("validation", 78, {"attempt": attempt})
+        errors, chosen, compatibility = _validate_selection(con, selection, candidates, needs, budget, constraints)
+        if errors:
+            if attempt < max_attempts:
+                continue
+            raise ValueError("Proposition invalide après correction : " + " | ".join(errors))
+        notify("enregistrement", 92, {"attempt": attempt})
+        proposal_id = _insert_proposal(con, quote_id, variant, parent_id, selection, chosen, compatibility, attempt)
+        con.execute("UPDATE quotes SET status='proposed' WHERE id=?", (quote_id,))
+        result = {"proposal_id": proposal_id, "attempts": attempt, "candidate_count": len(candidates), "duration_ms": int((time.monotonic()-started)*1000), "validation_errors": [], "compatibility": compatibility}
+        notify("termine", 100, result)
+        return proposal_id, result
+    raise ValueError("Le modèle n'a produit aucune proposition exploitable après correction.")
 
 
 def get_proposal(con, proposal_id: int):
     proposal = con.execute("SELECT * FROM proposals_v4 WHERE id=?", (proposal_id,)).fetchone()
     if not proposal:
-        return None
-    quote = con.execute("SELECT * FROM quote_requests_v4 WHERE id=?", (proposal["quote_id"],)).fetchone()
-    lines = con.execute("SELECT * FROM proposal_lines_v4 WHERE proposal_id=? ORDER BY position", (proposal_id,)).fetchall()
+        return None, None, []
+    quote = con.execute("SELECT * FROM quotes WHERE id=?", (proposal["quote_id"],)).fetchone()
+    lines = con.execute("""SELECT l.*,p.article_type,p.brand,p.stock_shop,p.stock_central,p.category,p.technical_json,p.manual_technical_json
+        FROM proposal_lines_v4 l JOIN products p ON p.code=l.product_code WHERE l.proposal_id=? ORDER BY l.id""", (proposal_id,)).fetchall()
     return quote, proposal, lines

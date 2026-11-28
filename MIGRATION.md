@@ -1,27 +1,16 @@
-# Migration vers IAQuote 0.4.1 depuis IAQuote 0.3.x ou 0.4.0
+# Migration vers IAQuote 0.4.2
 
-1. Sauvegarder le volume `iaquote_data` par précaution.
-2. Publier le contenu de ce dossier à la racine du dépôt.
-3. Laisser la CI tester puis publier l'image.
-4. Dans Dockge, effectuer **Pull**, puis **Recreate/Deploy**.
-5. Ne pas supprimer ni recréer le volume `iaquote_data`.
-6. Vérifier `/api/health`, le catalogue, puis une proposition de test.
+La migration est exécutée au démarrage dans une transaction. Elle ne supprime ni ne renomme aucune table ou colonne. Elle ajoute uniquement la table `generation_runs_v4`, les index manquants et l'entrée de migration 7.
 
-L'image s'exécute avec l'identité historique `10001:0`, également imposée par
-`compose.yml`. Un volume 0.3.x appartenant à `10001:0` est donc réutilisé sans
-`chown`, sans copie de base et sans exécution en root.
+## Procédure sûre
 
-Au premier démarrage, l'application :
+```bash
+docker run --rm --user 0:0 -v iaquote_iaquote_data:/data:ro \
+  -v "$PWD":/backup alpine sh -c 'cp /data/devisia.sqlite /backup/devisia-before-0.4.2.sqlite'
+```
 
-- conserve les colonnes et tables existantes;
-- ajoute uniquement les colonnes V0.4.x manquantes;
-- conserve `stock_shop` et `stock_central` séparément;
-- maintient l'ancien champ `stock` comme reflet du stock boutique;
-- tente de reprendre les JSON techniques depuis les tables d'enrichissement historiques reconnues;
-- ne remplace aucune correction manuelle existante lors des imports suivants.
+Déployer ensuite sans supprimer `iaquote_iaquote_data`. Les identifiants SQLite existants sont conservés, car aucune table historique n'est recréée et aucune séquence n'est réinitialisée.
 
-Si les droits du volume ont déjà été changés manuellement vers `100:101` pour
-contourner la régression 0.4.0, restaurer `10001:0` après sauvegarde avant de
-redéployer. Cette opération n'est pas nécessaire pour un volume 0.3.x intact.
+## Retour arrière
 
-Aucune base SQLite n'est incluse dans l'archive.
+Arrêter 0.4.2, restaurer la sauvegarde si nécessaire, puis redéployer l'image 0.4.1. La nouvelle table de diagnostic peut également rester présente : 0.4.1 l'ignore.
