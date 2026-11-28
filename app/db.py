@@ -168,6 +168,8 @@ def init_database(path: str) -> None:
     with transaction(path) as con:
         con.execute("CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS products (code TEXT PRIMARY KEY, designation TEXT NOT NULL DEFAULT '')")
+        product_columns_before = table_columns(con, "products")
+        article_type_was_missing = "article_type" not in product_columns_before
         _ensure_columns(con, "products", PRODUCT_COLUMNS)
         con.executescript(
             """
@@ -281,9 +283,19 @@ def init_database(path: str) -> None:
             "error": "TEXT", "started_at": "TEXT", "finished_at": "TEXT", "processed_at": "TEXT",
         })
         now = utcnow()
-        rows = con.execute("SELECT code,designation,category,obsolete,article_type,commercial_status,created_at FROM products").fetchall()
+        rows = con.execute(
+            "SELECT code,designation,category,obsolete,article_type,type_source,commercial_status,created_at FROM products"
+        ).fetchall()
         for row in rows:
-            article_type = row["article_type"] or _classify_existing(row["designation"], row["category"])
+            # Les colonnes ajoutées à une base 0.3.x reçoivent la valeur par défaut
+            # « hardware ». Reclasser uniquement pendant la migration qui crée
+            # cette colonne permet de reconnaître les logiciels et prestations
+            # historiques sans réinterpréter les choix d'une base 0.4.x.
+            article_type = (
+                _classify_existing(row["designation"], row["category"])
+                if article_type_was_missing
+                else (row["article_type"] or _classify_existing(row["designation"], row["category"]))
+            )
             commercial = "obsolete" if row["obsolete"] else (row["commercial_status"] or "active")
             con.execute(
                 """UPDATE products SET article_type=?, commercial_status=?, created_at=COALESCE(created_at,?),
@@ -294,4 +306,4 @@ def init_database(path: str) -> None:
             )
         _migrate_existing_enrichment(con)
         con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
-        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('app_version','0.4.0')")
+        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('app_version','0.4.1')")

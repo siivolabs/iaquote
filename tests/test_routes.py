@@ -5,7 +5,7 @@ from .conftest import csrf
 
 
 def test_health_and_catalog(client):
-    assert client.get("/api/health").get_json() == {"database":"ok","status":"ok","version":"0.4.0"}
+    assert client.get("/api/health").get_json() == {"database":"ok","status":"ok","version":"0.4.1"}
     assert client.get("/catalog").status_code == 200
 
 

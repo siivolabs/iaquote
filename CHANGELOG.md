@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.4.1
+
+- Rétablissement et verrouillage de l'identité Docker historique `10001:0` dans l'image et dans Compose.
+- Compatibilité directe avec le volume SQLite des versions 0.3.x, sans modification de permissions.
+- Conservation intégrale des fonctionnalités et du schéma applicatif 0.4.0.
+- Reprise testée des produits, stocks boutique/central, fiches techniques, tâches et devis historiques.
+- Classification automatique des logiciels et prestations déjà présents dans une base 0.3.x, sans écraser les types corrigés manuellement.
+- Ajout de contrôles de non-régression sur l'identité du conteneur et la migration idempotente de la base précédente.
+
 ## 0.4.0
 
 - Catalogue universel : matériel, logiciel, prestation et pack.

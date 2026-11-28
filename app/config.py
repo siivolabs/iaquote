@@ -4,7 +4,7 @@ import os
 
 
 class Config:
-    VERSION = "0.4.0"
+    VERSION = "0.4.1"
     DATABASE_PATH = os.getenv("DATABASE_PATH", "/data/devisia.sqlite")
     SECRET_KEY = os.getenv("SECRET_KEY", "change-me-local-only")
     MAX_CONTENT_LENGTH = 8 * 1024 * 1024
