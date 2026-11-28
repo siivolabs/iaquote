@@ -1,29 +1,30 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=69", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "iaquote"
-version = "0.3.3"
-description = "Catalogue enrichi et devis fondés sur des fiches vérifiées"
+version = "0.4.0"
+description = "Assistant local de création de propositions commerciales"
 requires-python = ">=3.11"
 dependencies = [
   "Flask>=3.0,<4",
-  "requests>=2.31,<3",
-  "beautifulsoup4>=4.12,<5",
-  "asgiref>=3.7,<4",
   "gunicorn>=22,<24",
+  "requests>=2.31,<3",
 ]
 
+[project.optional-dependencies]
+test = ["pytest>=8,<9"]
+
 [tool.setuptools]
-packages = ["app"]
 include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["app*"]
 
 [tool.setuptools.package-data]
 app = ["templates/*.html", "static/*.css", "static/*.js"]
 
 [tool.pytest.ini_options]
-addopts = "-q"
 testpaths = ["tests"]
-pythonpath = ["."]
-markers = ["network: tests requiring an external catalogue endpoint"]
+addopts = "-q"

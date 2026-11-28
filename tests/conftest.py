@@ -1,27 +1,23 @@
-"""Test bootstrap that also works with the `pytest` console entry point."""
-import os
-import sys
-from pathlib import Path
+from __future__ import annotations
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
+import re
 import pytest
+
 from app import create_app
 
 
-@pytest.fixture()
-def app(tmp_path, monkeypatch):
-    db = tmp_path / "test.sqlite"
-    monkeypatch.setenv("BOOTSTRAP_CSV", str(ROOT / "examples" / "catalogue-demo.csv"))
-    monkeypatch.setenv("PRESEED_PATH", str(ROOT / "examples" / "enrichissement-demo.json"))
-    monkeypatch.setenv("START_BACKGROUND_WORKER", "0")
-    application = create_app({"TESTING": True, "DATABASE_PATH": str(db), "START_BACKGROUND_WORKER": False})
-    application.config["TEST_DATABASE"] = str(db)
-    return application
+@pytest.fixture
+def app(tmp_path):
+    app = create_app({"TESTING": True, "DATABASE_PATH": str(tmp_path / "test.sqlite"), "SECRET_KEY": "test", "OLLAMA_TIMEOUT_SECONDS": 0.01})
+    return app
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(app):
     return app.test_client()
+
+
+def csrf(client, path="/"):
+    client.get(path)
+    with client.session_transaction() as sess:
+        return sess["csrf_token"]

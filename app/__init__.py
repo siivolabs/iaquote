@@ -1,9 +1,18 @@
-"""Public IAQuote application package.
+from __future__ import annotations
 
-Keeping the factory at package level makes ``from app import create_app`` work
-both in GitHub Actions and when the project is run from a source checkout.
-"""
-from .app import create_app
+from .config import Config
 
-__all__ = ["create_app"]
-__version__ = "0.3.3"
+
+def create_app(test_config: dict | None = None):
+    from flask import Flask
+    from .db import close_db, init_database
+    app = Flask(__name__)
+    app.config.from_object(Config)
+    if test_config:
+        app.config.update(test_config)
+    init_database(app.config["DATABASE_PATH"])
+    app.teardown_appcontext(close_db)
+
+    from .routes import bp
+    app.register_blueprint(bp)
+    return app

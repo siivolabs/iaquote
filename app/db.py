@@ -1,39 +1,100 @@
-"""SQLite access and transactional, additive schema migrations for IAQuote."""
 from __future__ import annotations
 
+import json
 import os
-import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
 
-DEFAULT_DATABASE = "/data/devisia.sqlite"
-SCHEMA_VERSION = 4
-_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+try:
+    from flask import current_app, g
+except ImportError:  # Allows offline migration checks before runtime dependencies are installed.
+    current_app = None
+    class _LocalState:
+        pass
+    g = _LocalState()
+
+SCHEMA_VERSION = 6
+
+PRODUCT_COLUMNS: dict[str, str] = {
+    "code": "TEXT PRIMARY KEY",
+    "family_code": "TEXT DEFAULT ''",
+    "designation": "TEXT NOT NULL DEFAULT ''",
+    "category": "TEXT DEFAULT ''",
+    "brand": "TEXT DEFAULT ''",
+    "reference_type": "TEXT DEFAULT ''",
+    "purchase_price_ht": "REAL",
+    "margin_ht": "REAL",
+    "margin_rate": "REAL",
+    "crossed_price": "REAL",
+    "sale_price_ttc": "REAL",
+    "stock_central": "INTEGER NOT NULL DEFAULT 0",
+    "stock_shop": "INTEGER NOT NULL DEFAULT 0",
+    "orders_pending": "INTEGER NOT NULL DEFAULT 0",
+    "obsolete": "INTEGER NOT NULL DEFAULT 0",
+    "sales_7d": "INTEGER NOT NULL DEFAULT 0",
+    "sales_14d": "INTEGER NOT NULL DEFAULT 0",
+    "sales_28d": "INTEGER NOT NULL DEFAULT 0",
+    "representative": "TEXT DEFAULT ''",
+    "source_updated_at": "TEXT",
+    "imported_at": "TEXT",
+    "price": "REAL",
+    "stock": "INTEGER NOT NULL DEFAULT 0",
+    "active": "INTEGER NOT NULL DEFAULT 1",
+    "created_at": "TEXT",
+    "updated_at": "TEXT",
+    "article_type": "TEXT NOT NULL DEFAULT 'hardware'",
+    "type_source": "TEXT NOT NULL DEFAULT 'automatic'",
+    "technical_json": "TEXT NOT NULL DEFAULT '{}'",
+    "technical_manual_json": "TEXT NOT NULL DEFAULT '{}'",
+    "knowledge_text": "TEXT NOT NULL DEFAULT ''",
+    "commercial_status": "TEXT NOT NULL DEFAULT 'active'",
+    "external_status": "TEXT NOT NULL DEFAULT 'unknown'",
+    "technical_confidence": "TEXT NOT NULL DEFAULT 'unknown'",
+    "enrichment_enabled": "INTEGER NOT NULL DEFAULT 1",
+    "image_url": "TEXT NOT NULL DEFAULT ''",
+    "manual_fields_json": "TEXT NOT NULL DEFAULT '[]'",
+    "csv_managed": "INTEGER NOT NULL DEFAULT 1",
+    "vat_rate": "REAL NOT NULL DEFAULT 20.0",
+    "currency": "TEXT NOT NULL DEFAULT 'EUR'",
+}
 
 
 def utcnow() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def database_path(explicit: str | None = None) -> str:
-    path = explicit or os.getenv("DATABASE_PATH", DEFAULT_DATABASE)
+def connect(path: str) -> sqlite3.Connection:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def connect(path: str | None = None) -> sqlite3.Connection:
-    con = sqlite3.connect(database_path(path), timeout=30, check_same_thread=False)
+    con = sqlite3.connect(path, timeout=30)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys = ON")
-    con.execute("PRAGMA busy_timeout = 30000")
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA busy_timeout=30000")
     return con
 
 
+def get_db() -> sqlite3.Connection:
+    if current_app is None:
+        raise RuntimeError("Flask doit être installé pour utiliser le contexte web.")
+    if not hasattr(g, "db"):
+        g.db = connect(current_app.config["DATABASE_PATH"])
+    return g.db
+
+
+def close_db(_error=None) -> None:
+    con = getattr(g, "db", None)
+    if con is not None:
+        con.close()
+        try:
+            delattr(g, "db")
+        except AttributeError:
+            pass
+
+
 @contextmanager
-def transaction(path: str | None = None) -> Iterator[sqlite3.Connection]:
+def transaction(path: str):
     con = connect(path)
     try:
         con.execute("BEGIN IMMEDIATE")
@@ -46,351 +107,191 @@ def transaction(path: str | None = None) -> Iterator[sqlite3.Connection]:
         con.close()
 
 
-def _quoted(identifier: str) -> str:
-    if not _IDENTIFIER.fullmatch(identifier):
-        raise ValueError(f"Invalid SQLite identifier: {identifier!r}")
-    return f'"{identifier}"'
-
-
 def table_columns(con: sqlite3.Connection, table: str) -> set[str]:
-    """Return a table's columns without relying on a historical primary key."""
-    return {row["name"] for row in con.execute(f"PRAGMA table_info({_quoted(table)})")}
+    return {r[1] for r in con.execute(f'PRAGMA table_info("{table}")')}
 
 
-def _add_columns(con: sqlite3.Connection, table: str, definitions: dict[str, str]) -> None:
+def _ensure_columns(con: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
     existing = table_columns(con, table)
-    for name, definition in definitions.items():
+    for name, declaration in columns.items():
         if name not in existing:
-            con.execute(
-                f"ALTER TABLE {_quoted(table)} ADD COLUMN {_quoted(name)} {definition}"
-            )
-            existing.add(name)
+            con.execute(f'ALTER TABLE "{table}" ADD COLUMN "{name}" {declaration}')
 
 
-def _create_baseline(con: sqlite3.Connection) -> None:
-    """Create new-install tables one statement at a time to retain transactionality."""
-    statements = (
-        """CREATE TABLE IF NOT EXISTS products (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               code TEXT NOT NULL UNIQUE,
-               designation TEXT NOT NULL,
-               category TEXT DEFAULT '',
-               price REAL DEFAULT 0,
-               stock INTEGER DEFAULT 0,
-               active INTEGER NOT NULL DEFAULT 1,
-               created_at TEXT NOT NULL,
-               updated_at TEXT NOT NULL
-           )""",
-        """CREATE TABLE IF NOT EXISTS enrichments (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               product_code TEXT NOT NULL UNIQUE,
-               source_url TEXT NOT NULL DEFAULT '',
-               source_title TEXT,
-               status TEXT NOT NULL DEFAULT 'review',
-               confidence REAL NOT NULL DEFAULT 0,
-               specs_json TEXT NOT NULL DEFAULT '{}',
-               raw_summary TEXT,
-               validation_note TEXT,
-               error TEXT,
-               checked_at TEXT,
-               fetched_at TEXT,
-               verified_at TEXT,
-               updated_at TEXT NOT NULL,
-               FOREIGN KEY(product_code) REFERENCES products(code)
-                   ON UPDATE CASCADE ON DELETE CASCADE
-           )""",
-        """CREATE TABLE IF NOT EXISTS enrichment_jobs (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               status TEXT NOT NULL DEFAULT 'pending',
-               total INTEGER NOT NULL DEFAULT 0,
-               processed INTEGER NOT NULL DEFAULT 0,
-               verified INTEGER NOT NULL DEFAULT 0,
-               review INTEGER NOT NULL DEFAULT 0,
-               failed INTEGER NOT NULL DEFAULT 0,
-               created_at TEXT NOT NULL,
-               started_at TEXT,
-               finished_at TEXT,
-               updated_at TEXT NOT NULL,
-               last_error TEXT,
-               block_reason TEXT,
-               blocked_at TEXT,
-               resume_not_before TEXT,
-               resumed_at TEXT,
-               requests_in_run INTEGER NOT NULL DEFAULT 0
-           )""",
-        """CREATE TABLE IF NOT EXISTS enrichment_job_items (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               job_id INTEGER NOT NULL,
-               product_code TEXT NOT NULL,
-               status TEXT NOT NULL DEFAULT 'pending',
-               error TEXT,
-               attempts INTEGER NOT NULL DEFAULT 0,
-               started_at TEXT,
-               finished_at TEXT,
-               UNIQUE(job_id, product_code),
-               FOREIGN KEY(job_id) REFERENCES enrichment_jobs(id) ON DELETE CASCADE,
-               FOREIGN KEY(product_code) REFERENCES products(code)
-                   ON UPDATE CASCADE ON DELETE CASCADE
-           )""",
-        """CREATE TABLE IF NOT EXISTS quotes (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               customer_name TEXT DEFAULT '',
-               kind TEXT NOT NULL DEFAULT 'desktop',
-               status TEXT NOT NULL DEFAULT 'draft',
-               total REAL NOT NULL DEFAULT 0,
-               items_json TEXT NOT NULL DEFAULT '[]',
-               created_at TEXT NOT NULL,
-               updated_at TEXT NOT NULL
-           )""",
-        """CREATE TABLE IF NOT EXISTS iaquote_schema_migrations (
-               version INTEGER PRIMARY KEY,
-               name TEXT NOT NULL,
-               applied_at TEXT NOT NULL
-           )""",
-    )
-    for statement in statements:
-        con.execute(statement)
+def _safe_json(value, default):
+    try:
+        parsed = json.loads(value or "")
+        return parsed
+    except (TypeError, ValueError):
+        return default
 
 
-def _migration_1_add_current_columns(con: sqlite3.Connection) -> None:
-    """Add every column used by V0.3.2 while retaining all legacy columns/rows."""
-    _add_columns(
-        con,
-        "products",
-        {
-            "category": "TEXT DEFAULT ''",
-            "price": "REAL DEFAULT 0",
-            "stock": "INTEGER DEFAULT 0",
-            "active": "INTEGER NOT NULL DEFAULT 1",
-            "created_at": "TEXT",
-            "updated_at": "TEXT",
-        },
-    )
-    _add_columns(
-        con,
-        "enrichments",
-        {
-            "source_url": "TEXT DEFAULT ''",
-            "source_title": "TEXT",
-            "status": "TEXT NOT NULL DEFAULT 'review'",
-            "confidence": "REAL NOT NULL DEFAULT 0",
-            "specs_json": "TEXT NOT NULL DEFAULT '{}'",
-            "raw_summary": "TEXT",
-            "validation_note": "TEXT",
-            "error": "TEXT",
-            "checked_at": "TEXT",
-            "fetched_at": "TEXT",
-            "verified_at": "TEXT",
-            "updated_at": "TEXT",
-        },
-    )
-    _add_columns(
-        con,
-        "enrichment_jobs",
-        {
-            "status": "TEXT NOT NULL DEFAULT 'pending'",
-            "total": "INTEGER NOT NULL DEFAULT 0",
-            "processed": "INTEGER NOT NULL DEFAULT 0",
-            "verified": "INTEGER NOT NULL DEFAULT 0",
-            "review": "INTEGER NOT NULL DEFAULT 0",
-            "failed": "INTEGER NOT NULL DEFAULT 0",
-            "created_at": "TEXT",
-            "started_at": "TEXT",
-            "finished_at": "TEXT",
-            # Add nullable first: SQLite cannot add a non-constant timestamp default.
-            "updated_at": "TEXT",
-        },
-    )
-    _add_columns(
-        con,
-        "enrichment_job_items",
-        {
-            "status": "TEXT NOT NULL DEFAULT 'pending'",
-            "error": "TEXT",
-            "attempts": "INTEGER NOT NULL DEFAULT 0",
-            "started_at": "TEXT",
-            "finished_at": "TEXT",
-        },
-    )
-    _add_columns(
-        con,
-        "quotes",
-        {
-            "customer_name": "TEXT DEFAULT ''",
-            "kind": "TEXT NOT NULL DEFAULT 'desktop'",
-            "status": "TEXT NOT NULL DEFAULT 'draft'",
-            "total": "REAL NOT NULL DEFAULT 0",
-            "items_json": "TEXT NOT NULL DEFAULT '[]'",
-            "created_at": "TEXT",
-            "updated_at": "TEXT",
-        },
-    )
+def _classify_existing(designation: str, category: str) -> str:
+    text = f"{designation} {category}".lower()
+    if any(x in text for x in ("pack ", "bundle", "forfait")):
+        return "pack"
+    if any(x in text for x in ("montage", "installation", "mise à jour", "mise a jour", "diagnostic", "prestation", "service")):
+        return "service"
+    if any(x in text for x in ("windows", "licence", "license", "antivirus", "office", "logiciel", "software")):
+        return "software"
+    return "hardware"
 
 
-def _migration_2_backfill_legacy_values(con: sqlite3.Connection) -> None:
-    """Populate added columns from their V0.3.0/V0.3.1 equivalents."""
-    now = utcnow()
-    product_columns = table_columns(con, "products")
-    created_source = "imported_at" if "imported_at" in product_columns else "NULL"
-    updated_sources = ["updated_at"]
-    for candidate in ("source_updated_at", "imported_at", "created_at"):
-        if candidate in product_columns:
-            updated_sources.append(candidate)
-    updated_sources.append("?")
-    con.execute(
-        f"""UPDATE products
-            SET created_at=COALESCE(NULLIF(created_at,''), {created_source}, ?),
-                updated_at=COALESCE({', '.join(updated_sources)}),
-                category=COALESCE(category,''), price=COALESCE(price,0),
-                stock=COALESCE(stock,0), active=COALESCE(active,1)""",
-        (now, now),
-    )
-    if "sale_price_ttc" in product_columns:
-        con.execute("UPDATE products SET price=sale_price_ttc WHERE price=0 AND sale_price_ttc IS NOT NULL")
-    if "stock_shop" in product_columns and "stock_central" in product_columns:
-        con.execute(
-            """UPDATE products SET stock=COALESCE(stock_shop,0)+COALESCE(stock_central,0)
-               WHERE stock=0 AND (COALESCE(stock_shop,0)<>0 OR COALESCE(stock_central,0)<>0)"""
+def _migrate_existing_enrichment(con: sqlite3.Connection) -> None:
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for table in ("product_enrichments", "enrichments", "product_specs"):
+        if table not in tables:
+            continue
+        cols = table_columns(con, table)
+        code_col = next((x for x in ("product_code", "code", "article_code") if x in cols), None)
+        json_col = next((x for x in ("technical_json", "data_json", "specs_json", "payload", "data") if x in cols), None)
+        status_col = next((x for x in ("status", "enrichment_status") if x in cols), None)
+        if not code_col or not json_col:
+            continue
+        query = f'SELECT "{code_col}", "{json_col}"' + (f', "{status_col}"' if status_col else "") + f' FROM "{table}"'
+        for row in con.execute(query):
+            payload = _safe_json(row[1], {})
+            if isinstance(payload, dict) and payload:
+                status = str(row[2]) if status_col else "verified"
+                con.execute(
+                    """UPDATE products SET technical_json=CASE WHEN technical_json IN ('','{}') THEN ? ELSE technical_json END,
+                       external_status=CASE WHEN external_status='unknown' THEN ? ELSE external_status END,
+                       technical_confidence=CASE WHEN technical_confidence='unknown' THEN 'enriched' ELSE technical_confidence END
+                       WHERE code=?""",
+                    (json.dumps(payload, ensure_ascii=False), status, row[0]),
+                )
+
+
+def init_database(path: str) -> None:
+    if path != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with transaction(path) as con:
+        con.execute("CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        con.execute("CREATE TABLE IF NOT EXISTS products (code TEXT PRIMARY KEY, designation TEXT NOT NULL DEFAULT '')")
+        _ensure_columns(con, "products", PRODUCT_COLUMNS)
+        con.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS pack_items (
+              pack_code TEXT NOT NULL,
+              item_code TEXT NOT NULL,
+              quantity REAL NOT NULL DEFAULT 1,
+              PRIMARY KEY(pack_code,item_code),
+              FOREIGN KEY(pack_code) REFERENCES products(code) ON DELETE CASCADE,
+              FOREIGN KEY(item_code) REFERENCES products(code) ON DELETE RESTRICT
+            );
+            CREATE TABLE IF NOT EXISTS quote_requests_v4 (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              client_name TEXT NOT NULL DEFAULT '',
+              needs TEXT NOT NULL,
+              budget_ttc REAL,
+              constraints_text TEXT NOT NULL DEFAULT '',
+              status TEXT NOT NULL DEFAULT 'draft',
+              selected_proposal_id INTEGER,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS proposals_v4 (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              quote_id INTEGER NOT NULL,
+              parent_id INTEGER,
+              variant_type TEXT NOT NULL DEFAULT 'main',
+              title TEXT NOT NULL,
+              summary TEXT NOT NULL DEFAULT '',
+              arguments_json TEXT NOT NULL DEFAULT '[]',
+              total_ttc REAL NOT NULL DEFAULT 0,
+              revenue_ht REAL NOT NULL DEFAULT 0,
+              purchase_total_ht REAL,
+              gross_margin_ht REAL,
+              markup_rate REAL,
+              margin_rate REAL,
+              compatibility_status TEXT NOT NULL DEFAULT 'warning',
+              compatibility_json TEXT NOT NULL DEFAULT '[]',
+              ai_status TEXT NOT NULL DEFAULT 'fallback',
+              selected INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,
+              FOREIGN KEY(quote_id) REFERENCES quote_requests_v4(id) ON DELETE CASCADE,
+              FOREIGN KEY(parent_id) REFERENCES proposals_v4(id) ON DELETE SET NULL
+            );
+            CREATE TABLE IF NOT EXISTS proposal_lines_v4 (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              proposal_id INTEGER NOT NULL,
+              product_code TEXT NOT NULL,
+              designation TEXT NOT NULL,
+              article_type TEXT NOT NULL,
+              quantity REAL NOT NULL DEFAULT 1,
+              unit_sale_ttc REAL NOT NULL DEFAULT 0,
+              unit_purchase_ht REAL,
+              vat_rate REAL NOT NULL DEFAULT 20,
+              line_total_ttc REAL NOT NULL DEFAULT 0,
+              line_purchase_ht REAL,
+              stock_shop INTEGER NOT NULL DEFAULT 0,
+              stock_central INTEGER NOT NULL DEFAULT 0,
+              included_by_pack TEXT,
+              position INTEGER NOT NULL DEFAULT 0,
+              technical_json TEXT NOT NULL DEFAULT '{}',
+              knowledge_text TEXT NOT NULL DEFAULT '',
+              image_url TEXT NOT NULL DEFAULT '',
+              FOREIGN KEY(proposal_id) REFERENCES proposals_v4(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS enrichment_jobs (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              status TEXT NOT NULL DEFAULT 'queued',
+              total INTEGER NOT NULL DEFAULT 0,
+              processed INTEGER NOT NULL DEFAULT 0,
+              verified INTEGER NOT NULL DEFAULT 0,
+              review INTEGER NOT NULL DEFAULT 0,
+              failed INTEGER NOT NULL DEFAULT 0,
+              block_reason TEXT,
+              block_message TEXT,
+              resume_not_before TEXT,
+              requests_in_run INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,
+              started_at TEXT,
+              finished_at TEXT,
+              updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS enrichment_job_items (
+              job_id INTEGER NOT NULL,
+              product_code TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending',
+              attempts INTEGER NOT NULL DEFAULT 0,
+              error TEXT,
+              started_at TEXT,
+              finished_at TEXT,
+              processed_at TEXT,
+              PRIMARY KEY(job_id,product_code),
+              FOREIGN KEY(job_id) REFERENCES enrichment_jobs(id) ON DELETE CASCADE,
+              FOREIGN KEY(product_code) REFERENCES products(code) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_products_designation ON products(designation);
+            CREATE INDEX IF NOT EXISTS idx_products_type ON products(article_type);
+            CREATE INDEX IF NOT EXISTS idx_proposals_quote ON proposals_v4(quote_id);
+            CREATE INDEX IF NOT EXISTS idx_lines_proposal ON proposal_lines_v4(proposal_id);
+            """
         )
-    if "obsolete" in product_columns:
-        con.execute("UPDATE products SET active=CASE WHEN COALESCE(obsolete,0)=0 THEN 1 ELSE 0 END")
-
-    con.execute(
-        """UPDATE enrichments
-           SET source_url=COALESCE(source_url,''), status=COALESCE(NULLIF(status,''),'review'),
-               confidence=COALESCE(confidence,0), specs_json=COALESCE(NULLIF(specs_json,''),'{}'),
-               fetched_at=COALESCE(fetched_at,checked_at,?),
-               checked_at=COALESCE(checked_at,fetched_at,?),
-               updated_at=COALESCE(updated_at,verified_at,fetched_at,checked_at,?)""",
-        (now, now, now),
-    )
-
-    con.execute(
-        """UPDATE enrichment_jobs
-           SET status=COALESCE(NULLIF(status,''),'pending'), total=COALESCE(total,0),
-               processed=COALESCE(processed,0), verified=COALESCE(verified,0),
-               review=COALESCE(review,0), failed=COALESCE(failed,0),
-               created_at=COALESCE(created_at,started_at,finished_at,?),
-               updated_at=COALESCE(updated_at,finished_at,started_at,created_at,?)""",
-        (now, now),
-    )
-
-    item_columns = table_columns(con, "enrichment_job_items")
-    finished_source = "processed_at" if "processed_at" in item_columns else "NULL"
-    con.execute(
-        f"""UPDATE enrichment_job_items
-            SET status=COALESCE(NULLIF(status,''),'pending'), attempts=COALESCE(attempts,0),
-                finished_at=COALESCE(finished_at,{finished_source})"""
-    )
-    con.execute(
-        """UPDATE enrichment_job_items SET attempts=1
-           WHERE attempts=0 AND status IN ('verified','review','failed','not_found','cancelled')"""
-    )
-
-    quote_columns = table_columns(con, "quotes")
-    total_source = "budget_ttc" if "budget_ttc" in quote_columns else "0"
-    items_source = "quote_json" if "quote_json" in quote_columns else "'[]'"
-    con.execute(
-        f"""UPDATE quotes
-            SET customer_name=COALESCE(customer_name,''), kind=COALESCE(NULLIF(kind,''),'desktop'),
-                status=COALESCE(NULLIF(status,''),'draft'),
-                total=CASE WHEN total IS NULL OR total=0 THEN COALESCE({total_source},0) ELSE total END,
-                items_json=CASE WHEN items_json IS NULL OR items_json='' OR items_json='[]'
-                                THEN COALESCE({items_source},'[]') ELSE items_json END,
-                created_at=COALESCE(created_at,?), updated_at=COALESCE(updated_at,created_at,?)""",
-        (now, now),
-    )
-
-
-def _migration_3_indexes(con: sqlite3.Connection) -> None:
-    for statement in (
-        "CREATE INDEX IF NOT EXISTS idx_products_designation ON products(designation)",
-        "CREATE INDEX IF NOT EXISTS idx_job_items_status ON enrichment_job_items(job_id, status)",
-        "CREATE INDEX IF NOT EXISTS idx_jobs_status ON enrichment_jobs(status, id)",
-    ):
-        con.execute(statement)
-
-
-def _migration_4_network_safety(con: sqlite3.Connection) -> None:
-    """Persist circuit-breaker state without altering historical job data."""
-    _add_columns(
-        con,
-        "enrichment_jobs",
-        {
-            "last_error": "TEXT",
-            "block_reason": "TEXT",
-            "blocked_at": "TEXT",
-            "resume_not_before": "TEXT",
-            "resumed_at": "TEXT",
-            "requests_in_run": "INTEGER NOT NULL DEFAULT 0",
-        },
-    )
-    con.execute(
-        "UPDATE enrichment_jobs SET requests_in_run=COALESCE(requests_in_run,0)"
-    )
-
-
-MIGRATIONS = (
-    (1, "add-current-columns", _migration_1_add_current_columns),
-    (2, "backfill-legacy-values", _migration_2_backfill_legacy_values),
-    (3, "ensure-indexes", _migration_3_indexes),
-    (4, "network-safety-circuit-breaker", _migration_4_network_safety),
-)
-
-
-def init_db(path: str | None = None) -> str:
-    """Create/migrate the schema atomically; never drop a table, column, or row."""
-    db = database_path(path)
-    with transaction(db) as con:
-        _create_baseline(con)
-        applied = {
-            int(row["version"])
-            for row in con.execute("SELECT version FROM iaquote_schema_migrations")
-        }
-        for version, name, migration in MIGRATIONS:
-            if version in applied:
-                continue
-            migration(con)
+        _ensure_columns(con, "enrichment_jobs", {
+            "total": "INTEGER NOT NULL DEFAULT 0", "processed": "INTEGER NOT NULL DEFAULT 0",
+            "verified": "INTEGER NOT NULL DEFAULT 0", "review": "INTEGER NOT NULL DEFAULT 0",
+            "failed": "INTEGER NOT NULL DEFAULT 0", "block_reason": "TEXT", "block_message": "TEXT",
+            "resume_not_before": "TEXT", "requests_in_run": "INTEGER NOT NULL DEFAULT 0",
+            "created_at": "TEXT", "started_at": "TEXT", "finished_at": "TEXT", "updated_at": "TEXT",
+        })
+        _ensure_columns(con, "enrichment_job_items", {
+            "status": "TEXT NOT NULL DEFAULT 'pending'", "attempts": "INTEGER NOT NULL DEFAULT 0",
+            "error": "TEXT", "started_at": "TEXT", "finished_at": "TEXT", "processed_at": "TEXT",
+        })
+        now = utcnow()
+        rows = con.execute("SELECT code,designation,category,obsolete,article_type,commercial_status,created_at FROM products").fetchall()
+        for row in rows:
+            article_type = row["article_type"] or _classify_existing(row["designation"], row["category"])
+            commercial = "obsolete" if row["obsolete"] else (row["commercial_status"] or "active")
             con.execute(
-                "INSERT INTO iaquote_schema_migrations(version,name,applied_at) VALUES(?,?,?)",
-                (version, name, utcnow()),
+                """UPDATE products SET article_type=?, commercial_status=?, created_at=COALESCE(created_at,?),
+                   updated_at=COALESCE(updated_at,?), stock=COALESCE(stock_shop,0),
+                   price=COALESCE(sale_price_ttc,price,0), sale_price_ttc=COALESCE(sale_price_ttc,price,0)
+                   WHERE code=?""",
+                (article_type, commercial, now, now, row["code"]),
             )
-        con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-    return db
-
-
-def insert_product(
-    con: sqlite3.Connection,
-    code: str,
-    designation: str,
-    *,
-    category: str = "",
-    price: float = 0,
-    stock: int = 0,
-    now: str | None = None,
-) -> None:
-    """Insert into either the current products table or a migrated legacy one."""
-    timestamp = now or utcnow()
-    available = table_columns(con, "products")
-    candidates: dict[str, Any] = {
-        "code": code,
-        "designation": designation,
-        "category": category,
-        "price": price,
-        "stock": stock,
-        "active": 1,
-        "created_at": timestamp,
-        "updated_at": timestamp,
-        # Required by V0.3.0/V0.3.1 tables and harmless when absent.
-        "imported_at": timestamp,
-        "sale_price_ttc": price,
-        "stock_shop": stock,
-        "obsolete": 0,
-    }
-    values = {name: value for name, value in candidates.items() if name in available}
-    columns = ",".join(_quoted(name) for name in values)
-    placeholders = ",".join("?" for _ in values)
-    con.execute(
-        f"INSERT INTO products({columns}) VALUES({placeholders})",
-        tuple(values.values()),
-    )
+        _migrate_existing_enrichment(con)
+        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('app_version','0.4.0')")

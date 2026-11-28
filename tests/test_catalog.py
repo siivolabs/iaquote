@@ -1,52 +1,30 @@
-import io
-from app.catalog import import_csv, list_products, parse_csv
+from __future__ import annotations
+
+import json
+
+from app.db import connect
+from app.services.catalog import effective_technical, import_csv, save_product
 
 
-def test_parse_semicolon_french_headers():
-    rows = parse_csv("Référence;Désignation;Prix;Stock\nABC;Produit test;12,50;3\n")
-    assert rows == [{"code": "ABC", "designation": "Produit test", "category": "", "price": 12.5, "stock": 3}]
+def test_manual_values_survive_csv_import(app):
+    con = connect(app.config["DATABASE_PATH"])
+    code = save_product(con, {"code":"A-1","designation":"Article corrigé","article_type":"hardware","sale_price_ttc":"99.90","stock_shop":"2","technical_manual_json":'{"socket":"AM5"}',"knowledge_text":"Note interne","protect_manual":"1"})
+    con.commit()
+    csv_data = "Référence;Désignation;Prix TTC;Stock boutique\nA-1;Nom CSV;149,90;8\n".encode()
+    stats = import_csv(con, csv_data); con.commit()
+    row = con.execute("SELECT * FROM products WHERE code=?", (code,)).fetchone()
+    assert stats["updated"] == 1
+    assert row["designation"] == "Article corrigé"
+    assert row["sale_price_ttc"] == 99.90
+    assert row["stock_shop"] == 2
+    assert row["knowledge_text"] == "Note interne"
+    assert effective_technical(row)["socket"] == "AM5"
 
 
-def test_parse_comma_headers():
-    rows = parse_csv("sku,name,price,qty\nX1,Widget,8.25,2\n")
-    assert rows[0]["code"] == "X1" and rows[0]["stock"] == 2
-
-
-def test_parse_requires_code_and_designation():
-    try:
-        parse_csv("foo;bar\nx;y\n")
-    except ValueError as exc:
-        assert "code" in str(exc)
-    else:
-        raise AssertionError("ValueError expected")
-
-
-def test_bootstrap_demo(app):
-    products = list_products(app.config["DATABASE_PATH"])
-    assert len(products) == 4
-
-
-def test_catalog_contains_demo_reference(client):
-    payload = client.get("/api/catalog").get_json()
-    assert any(item["code"] == "DEMO-CPU-01" for item in payload["items"])
-
-
-def test_reimport_same_csv_is_idempotent(app):
-    content = open("examples/catalogue-demo.csv", "rb").read()
-    first = import_csv(content, app.config["DATABASE_PATH"])
-    second = import_csv(content, app.config["DATABASE_PATH"])
-    assert first["created"] == second["created"] == 0
-    assert len(list_products(app.config["DATABASE_PATH"])) == 4
-
-
-def test_new_import_is_automatically_queued(client):
-    data = {"file": (io.BytesIO(b"code;designation\nNEW-1;New product\n"), "catalog.csv")}
-    response = client.post("/api/catalog/import", data=data, content_type="multipart/form-data")
-    assert response.status_code == 201
-    body = response.get_json()
-    assert body["created"] == 1 and body["job_id"]
-
-
-def test_catalog_search(client):
-    body = client.get("/api/catalog?q=CPU").get_json()
-    assert [item["code"] for item in body["items"]] == ["DEMO-CPU-01"]
+def test_automatic_classification_and_obsolete_are_independent(app):
+    con = connect(app.config["DATABASE_PATH"])
+    save_product(con, {"code":"SERV-1","designation":"Montage PC","article_type":"auto","commercial_status":"obsolete","sale_price_ttc":"79","technical_manual_json":"{}"})
+    con.commit(); row = con.execute("SELECT * FROM products WHERE code='SERV-1'").fetchone()
+    assert row["article_type"] == "service"
+    assert row["commercial_status"] == "obsolete"
+    assert row["external_status"] == "unknown"
