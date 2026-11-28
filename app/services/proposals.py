@@ -194,6 +194,15 @@ def _load_products(con, line_specs: list[dict]) -> tuple[list[dict], list]:
         qty = float(spec.get("quantity") or 1)
         sale = float(row["sale_price_ttc"] or row["price"] or 0)
         purchase = row["purchase_price_ht"]
+        # A service created manually commonly has no supplier purchase price:
+        # its direct purchase cost is therefore zero, not an unknown product
+        # cost.  Keeping ``None`` here made the whole proposal's financials
+        # indeterminate in offline/fallback mode as soon as assembly was
+        # selected.  Hardware, software and packs deliberately retain ``None``
+        # when their purchase cost is unknown so pricing.calculate() can still
+        # report incomplete cost data for those articles.
+        if purchase is None and row["article_type"] == "service":
+            purchase = 0.0
         line_purchase = round(float(purchase) * qty, 2) if purchase is not None else None
         lines.append({
             "product_code": row["code"], "designation": row["designation"], "article_type": row["article_type"],

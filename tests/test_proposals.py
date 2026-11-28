@@ -34,6 +34,9 @@ def test_fallback_proposal_is_saved_with_financials(app, monkeypatch):
     assert quote["id"] == qid and proposal["ai_status"] == "fallback"
     assert proposal["total_ttc"] > 0 and len(lines) >= 5
     assert proposal["gross_margin_ht"] is not None
+    service_lines = [line for line in lines if line["article_type"] == "service"]
+    assert service_lines and service_lines[0]["unit_purchase_ht"] == 0
+    assert service_lines[0]["line_purchase_ht"] == 0
 
 
 def test_pack_and_included_service_are_never_double_billed(app, monkeypatch):

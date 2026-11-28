@@ -13,6 +13,7 @@
 - Contrôle applicatif des codes, prix, stocks, packs et compatibilités critiques connues.
 - Alternatives à la demande et comparaison directe.
 - Marge brute HT, taux de marque et taux de marge calculés côté application.
+- Les prestations sans prix d'achat fournisseur sont valorisées à un coût direct nul dans les propositions; leur présence ne rend plus la marge globale indéterminée en mode de repli hors ligne.
 - Suppression automatique des lignes déjà incluses dans un pack.
 - Vues vendeur et client séparées; aucune donnée de coût ou de marge dans la vue client.
 - Import CSV préservant les champs manuellement protégés.

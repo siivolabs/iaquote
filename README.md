@@ -41,3 +41,7 @@ curl -sS http://127.0.0.1:8094/api/health
 ```
 
 Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.0"}`.
+
+## Calcul des coûts des prestations
+
+Une prestation créée sans prix d'achat fournisseur est considérée comme ayant un coût direct d'achat nul dans une proposition. Les articles matériels, logiciels et packs conservent au contraire un coût inconnu lorsque leur prix d'achat HT n'est pas renseigné. Ainsi, le mode de repli hors ligne peut enregistrer une marge globale pour un PC assemblé comprenant une prestation de montage, sans masquer un coût produit réellement manquant.
