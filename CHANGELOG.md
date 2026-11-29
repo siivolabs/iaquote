@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 0.4.3 — Contexte compact et raisonnement par élimination
+
+- Remplacement du catalogue exhaustif par une présélection diversifiée et plafonnée à 60 candidats par défaut.
+- Représentation compacte : code, désignation, rôle, marque, prix, stock, caractéristiques utiles et note métier bornée.
+- Méthode vendeur explicite : fonctions indispensables, repères budgétaires par fonction et priorités Fortnite/Roblox.
+- Budget cible avec tolérance commerciale configurable de 150 €, refusée au-delà et obligatoirement justifiée lorsqu'elle est utilisée.
+- Préférence NVIDIA souple pour les usages gaming, sans élimination des alternatives AMD.
+- Validation finale sur les fiches techniques complètes conservées dans SQLite.
+- Corrections ciblées qui conservent les choix valides de la proposition précédente.
+- Télémétrie Ollama native : tokens d'entrée, tokens de sortie, appels modèle, taille des prompts et durée.
+- Migration additive et idempotente vers le schéma 8, sans modification des relations historiques.
+- Numéro de version, santé, package Python et tag Docker mis à jour vers `0.4.3`.
+
 ## 0.4.2 — Fiabilisation
 
 - Correctif de création sur les bases historiques : `POST /api/generations` renseigne désormais tous les champs `NOT NULL` conservés dans `quotes` (`client_need`, `budget_ttc`, `strategy`, `quote_json`) sans reconstruire la table.

@@ -8,12 +8,12 @@
 </head>
 <body>
 <header class="topbar"><nav class="nav wrap">
-  <a class="brand" href="{{ url_for('main.dashboard') }}"><span>IQ</span><b>IAQuote</b><small>v0.4.2 · catalogue local</small></a>
+  <a class="brand" href="{{ url_for('main.dashboard') }}"><span>IQ</span><b>IAQuote</b><small>v{{ config.VERSION }} · catalogue local</small></a>
   <div class="links"><a href="{{ url_for('main.dashboard') }}">Tableau de bord</a><a href="{{ url_for('main.quote_new') }}">Nouveau devis</a><a href="{{ url_for('main.catalogue') }}">Catalogue</a><a href="{{ url_for('main.enrichment') }}">Enrichissement</a><a href="{{ url_for('main.history') }}">Historique</a></div>
 </nav></header>
 <main class="wrap page">
   {% with messages=get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="alert {{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
   {% block content %}{% endblock %}
 </main>
-<footer class="wrap footer">IAQuote 0.4.2 · Qwen choisit et argumente. IAQuote vérifie et sécurise. Le vendeur valide.</footer>
+<footer class="wrap footer">IAQuote {{ config.VERSION }} · SQLite élimine l'impossible. Qwen choisit. IAQuote vérifie. Le vendeur valide.</footer>
 </body></html>

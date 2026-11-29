@@ -151,16 +151,16 @@ def _worker(app, run_id: str, quote_id: int | None, request_id: int, needs: str,
     with app.app_context():
         con = connect(app.config["DATABASE_PATH"])
         def progress(stage: str, pct: int, meta: dict):
-            con.execute("""UPDATE generation_runs_v4 SET stage=?,progress=?,attempts=COALESCE(?,attempts),candidate_count=COALESCE(?,candidate_count),validation_errors_json=?,updated_at=? WHERE id=?""",
-                (stage, pct, meta.get("attempt"), meta.get("candidate_count"), json.dumps(meta.get("errors") or [], ensure_ascii=False), utcnow(), run_id))
+            con.execute("""UPDATE generation_runs_v4 SET stage=?,progress=?,attempts=COALESCE(?,attempts),candidate_count=COALESCE(?,candidate_count),validation_errors_json=?,prompt_chars=COALESCE(?,prompt_chars),prompt_tokens=COALESCE(?,prompt_tokens),completion_tokens=COALESCE(?,completion_tokens),model_calls=COALESCE(?,model_calls),updated_at=? WHERE id=?""",
+                (stage, pct, meta.get("attempt"), meta.get("candidate_count"), json.dumps(meta.get("errors") or [], ensure_ascii=False), meta.get("prompt_chars"), meta.get("prompt_tokens"), meta.get("completion_tokens"), meta.get("model_calls"), utcnow(), run_id))
             con.commit()
         try:
             proposal_id, result = generate_proposal(
                 con, app.config, quote_id, needs, budget, constraints,
                 variant, parent_id, progress, request_id=request_id,
             )
-            con.execute("""UPDATE generation_runs_v4 SET proposal_id=?,status='completed',stage='termine',progress=100,attempts=?,candidate_count=?,duration_ms=?,validation_errors_json='[]',updated_at=? WHERE id=?""",
-                (proposal_id, result["attempts"], result["candidate_count"], result["duration_ms"], utcnow(), run_id))
+            con.execute("""UPDATE generation_runs_v4 SET proposal_id=?,status='completed',stage='termine',progress=100,attempts=?,candidate_count=?,duration_ms=?,validation_errors_json='[]',prompt_chars=?,prompt_tokens=?,completion_tokens=?,model_calls=?,updated_at=? WHERE id=?""",
+                (proposal_id, result["attempts"], result["candidate_count"], result["duration_ms"], result.get("prompt_chars", 0), result.get("prompt_tokens", 0), result.get("completion_tokens", 0), result.get("model_calls", 0), utcnow(), run_id))
             con.commit()
         except Exception as exc:
             con.rollback()

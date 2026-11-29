@@ -47,7 +47,17 @@ def generate_json(config: dict, system: str, prompt: str) -> dict:
         response = requests.post(url, json=payload, timeout=float(config["OLLAMA_TIMEOUT_SECONDS"]))
         response.raise_for_status()
         body = response.json()
-        return _extract_json(((body.get("message") or {}).get("content") or body.get("response") or ""))
+        data = _extract_json(((body.get("message") or {}).get("content") or body.get("response") or ""))
+        # Keep the model answer backward compatible while exposing the native
+        # Ollama counters to the proposal engine.  The reserved key is ignored
+        # by output normalization and is never shown to the client.
+        data["_ollama_meta"] = {
+            "prompt_tokens": int(body.get("prompt_eval_count") or 0),
+            "completion_tokens": int(body.get("eval_count") or 0),
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "done_reason": str(body.get("done_reason") or ""),
+        }
+        return data
     except requests.Timeout as exc:
         raise OllamaError("Ollama n'a pas répondu avant l'expiration du délai.", "timeout", int((time.monotonic()-started)*1000)) from exc
     except requests.ConnectionError as exc:

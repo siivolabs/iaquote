@@ -20,7 +20,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const names = {preparation:'Préparation',analyse:'Analyse de la demande',preselection:'Présélection intelligente',generation:'Génération par Qwen3',correction:'Correction automatique',validation:'Validation technique et commerciale',enregistrement:'Enregistrement sécurisé',termine:'Proposition validée',echec:'Génération interrompue'};
       document.querySelector('#progress-title').textContent = names[data.stage] || data.stage;
       document.querySelector('#progress-percent').textContent = `${data.progress} %`; document.querySelector('#progress-bar').style.width=`${data.progress}%`;
-      document.querySelector('#progress-detail').textContent = data.stage === 'correction' ? `Tentative de correction ${data.attempts || ''} : la première proposition n'était pas conforme.` : data.candidate_count ? `${data.candidate_count} articles pertinents analysés.` : 'Traitement en cours…';
+      const tokens = data.prompt_tokens ? ` · ${data.prompt_tokens} tokens d’entrée mesurés` : '';
+      document.querySelector('#progress-detail').textContent = data.stage === 'correction' ? `Tentative de correction ${data.attempts || ''} : seuls les choix problématiques sont réexaminés${tokens}.` : data.candidate_count ? `${data.candidate_count} articles pertinents analysés${tokens}.` : 'Traitement en cours…';
       if (data.status === 'completed') { document.querySelector('#progress-status').textContent='VALIDÉ'; document.querySelector('#progress-status').className='badge success'; location.assign(data.result_url); return; }
       if (data.status === 'failed') { fail(data.error_message || 'La proposition n’a pas pu être fiabilisée.'); return; }
       setTimeout(() => poll(id), 900);

@@ -172,6 +172,10 @@ CREATE TABLE IF NOT EXISTS generation_runs_v4 (
   error_type TEXT,
   error_message TEXT,
   duration_ms INTEGER,
+  prompt_chars INTEGER NOT NULL DEFAULT 0,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  model_calls INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   FOREIGN KEY(quote_id) REFERENCES quotes(id),
@@ -195,11 +199,18 @@ def init_database(path: str) -> None:
         ]
         for definition in product_columns:
             _add_column(con, "products", definition)
+        for definition in (
+            "prompt_chars INTEGER NOT NULL DEFAULT 0",
+            "prompt_tokens INTEGER NOT NULL DEFAULT 0",
+            "completion_tokens INTEGER NOT NULL DEFAULT 0",
+            "model_calls INTEGER NOT NULL DEFAULT 0",
+        ):
+            _add_column(con, "generation_runs_v4", definition)
         con.execute("CREATE INDEX IF NOT EXISTS idx_products_active ON products(active,commercial_status)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_proposals_quote ON proposals_v4(quote_id)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_generation_created ON generation_runs_v4(created_at)")
-        con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(7,?)", (utcnow(),))
-        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version','7')")
+        con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(8,?)", (utcnow(),))
+        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version','8')")
 
 
 def health(path: str) -> str:

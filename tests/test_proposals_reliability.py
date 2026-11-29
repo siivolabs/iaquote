@@ -74,7 +74,7 @@ def test_ollama_unavailable_creates_no_proposal(monkeypatch, app):
 def test_budget_violation_is_never_saved(monkeypatch, app):
     monkeypatch.setattr("app.services.proposals.generate_json", lambda *a, **k: answer(COMPLETE_AMD))
     con=connect(app.config["DATABASE_PATH"]); qid,_=create_quote(con,"","PC gaming",400,"AMD"); con.commit()
-    with pytest.raises(ValueError, match="Budget dépassé"):
+    with pytest.raises(ValueError, match="Plafond commercial dépassé"):
         generate_proposal(con,app.config,qid,"PC gaming",400,"AMD")
     con.rollback(); assert con.execute("SELECT COUNT(*) FROM proposals_v4").fetchone()[0] == 0
     con.close()

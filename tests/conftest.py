@@ -33,7 +33,8 @@ def seed(con):
 @pytest.fixture()
 def app(tmp_path):
     config = {"TESTING": True, "DATABASE_PATH": str(tmp_path/"test.sqlite"), "OLLAMA_CORRECTION_ATTEMPTS": 2,
-              "GENERATION_CANDIDATES_PER_ROLE": 18, "OLLAMA_MODEL": "qwen3:32b",
+              "GENERATION_CANDIDATES_PER_ROLE": 6, "GENERATION_MAX_CANDIDATES": 60,
+              "GENERATION_BUDGET_TOLERANCE": 150, "GENERATION_KNOWLEDGE_CHARS": 120, "OLLAMA_MODEL": "qwen3:32b",
               "OLLAMA_BASE_URL": "http://127.0.0.1:11434", "OLLAMA_TIMEOUT_SECONDS": 1}
     try:
         app = create_app(config)
