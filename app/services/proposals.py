@@ -215,7 +215,61 @@ def _insert_proposal(con, quote_id: int, variant: str, parent_id: int | None, se
 
 def create_quote(con, customer_name: str, needs: str, budget: float | None, constraints: str) -> tuple[int, int]:
     now = utcnow()
-    qid = int(con.execute("INSERT INTO quotes(customer_name,status,created_at) VALUES(?,?,?)", (customer_name, "draft", now)).lastrowid)
+    # The quotes table predates the V0.4 proposal tables.  Real V0.3 databases
+    # retain four NOT NULL columns (client_need, budget_ttc, strategy and
+    # quote_json), while a new V0.4 installation has the smaller schema from
+    # app.db.SCHEMA.  CREATE TABLE IF NOT EXISTS deliberately does not rebuild
+    # the historical table, so every new write must adapt to the columns that
+    # are actually present.
+    request_snapshot = json.dumps(
+        {
+            "items": [],
+            "request": {
+                "customer_name": customer_name,
+                "client_need": needs,
+                "budget_ttc": budget,
+                "constraints": constraints,
+            },
+        },
+        ensure_ascii=False,
+    )
+    candidates = {
+        # Current V0.4 columns.
+        "customer_name": customer_name,
+        "kind": "desktop",
+        "status": "draft",
+        "total": 0.0,
+        "items_json": "[]",
+        "ai_summary": None,
+        "created_at": now,
+        "updated_at": now,
+        # Required columns kept by genuine V0.3.0/V0.3.1 databases.
+        "client_need": needs or customer_name or "Devis IAQuote",
+        "budget_ttc": float(budget) if budget is not None else 0.0,
+        "strategy": "desktop",
+        "quote_json": request_snapshot,
+    }
+    table_info = list(con.execute('PRAGMA table_info("quotes")'))
+    available = {row["name"] for row in table_info}
+    values = {name: value for name, value in candidates.items() if name in available}
+    unsupported_required = [
+        row["name"]
+        for row in table_info
+        if row["notnull"] and row["dflt_value"] is None and not row["pk"] and row["name"] not in values
+    ]
+    if unsupported_required:
+        raise RuntimeError(
+            "Schéma quotes incompatible : champs obligatoires non pris en charge : "
+            + ", ".join(sorted(unsupported_required))
+        )
+    columns = ",".join(f'"{name}"' for name in values)
+    placeholders = ",".join("?" for _ in values)
+    qid = int(
+        con.execute(
+            f"INSERT INTO quotes({columns}) VALUES({placeholders})",
+            tuple(values.values()),
+        ).lastrowid
+    )
     rid = int(con.execute("INSERT INTO quote_requests_v4(quote_id,customer_name,needs,budget_ttc,constraints,created_at) VALUES(?,?,?,?,?,?)", (qid, customer_name, needs, budget, constraints, now)).lastrowid)
     return qid, rid
 

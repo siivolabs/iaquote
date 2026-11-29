@@ -20,12 +20,13 @@ IAQuote est une application locale de préparation de propositions commerciales.
 - tables `products`, `quotes`, `quote_requests_v4`, `proposals_v4`, `proposal_lines_v4`, `pack_items`, enrichissements et données existantes conservées ;
 - migration additive et idempotente vers le schéma 7 ;
 - aucune base SQLite incluse dans le dépôt ou l'archive.
+- création de devis compatible avec les colonnes obligatoires conservées par les bases 0.3.x, sans modification de leur schéma.
 
 ## Déploiement
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de l'image.
+3. Attendre la réussite de la CI et la publication des images `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.2`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.

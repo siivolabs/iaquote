@@ -2,6 +2,10 @@
 
 ## 0.4.2 — Fiabilisation
 
+- Correctif de création sur les bases historiques : `POST /api/generations` renseigne désormais tous les champs `NOT NULL` conservés dans `quotes` (`client_need`, `budget_ttc`, `strategy`, `quote_json`) sans reconstruire la table.
+- Écriture adaptative compatible à la fois avec le schéma historique 0.3.x et le schéma neuf 0.4.2 ; données, identifiants et séquences SQLite préservés.
+- Tests de non-régression sur une base historique de 279 produits, une ligne de devis existante et l'API de génération.
+- CI complète : tests, paquet Python, image Docker et publication GHCR des tags `latest` et `0.4.2` sur `main`.
 - Suppression du fallback automatique qui présentait une sélection déterministe comme un devis.
 - Présélection intelligente selon demande, budget, contraintes, stock, pertinence, ventes et données techniques.
 - Couverture obligatoire des composants d'un PC fonctionnel.
