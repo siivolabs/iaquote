@@ -4,7 +4,7 @@ import os
 
 
 class Config:
-    VERSION = "0.4.3"
+    VERSION = "0.4.4"
     SECRET_KEY = os.getenv("SECRET_KEY", "iaquote-local-only")
     DATABASE_PATH = os.getenv("DATABASE_PATH", "/data/devisia.sqlite")
     OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://host.docker.internal:11434").rstrip("/")

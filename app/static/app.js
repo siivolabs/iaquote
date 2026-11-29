@@ -31,6 +31,15 @@ document.addEventListener('DOMContentLoaded', () => {
   const copy = document.querySelector('[data-copy-codes]'); if(copy) copy.addEventListener('click', async () => { const codes=[...document.querySelectorAll('#proposal-lines code')].map(x=>x.textContent).join('\n'); await navigator.clipboard.writeText(codes); copy.textContent='Codes copiés'; });
   document.querySelectorAll('[data-variant]').forEach(button => button.addEventListener('click', async () => {
     const message=document.querySelector('#variant-message'); button.disabled=true; message.textContent='Génération de la variante en cours…';
-    try{const r=await fetch(`/api/propositions/${button.dataset.proposal}/variantes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({variant:button.dataset.variant})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erreur');message.textContent=`Variante lancée. Suivi : ${d.id}. Elle apparaîtra dans l’historique après validation.`;}catch(e){message.textContent=e.message;}finally{button.disabled=false;}
+    try{const r=await fetch(`/api/propositions/${button.dataset.proposal}/variantes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({variant:button.dataset.variant})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erreur');await pollVariant(d.id,button,message);}catch(e){message.textContent=e.message;button.disabled=false;}
   }));
+  async function pollVariant(id,button,message){
+    const response=await fetch(`/api/generations/${id}`,{cache:'no-store'});const data=await response.json();
+    if(!response.ok)throw new Error(data.error||'Suivi de la variante indisponible.');
+    if(data.status==='completed'){message.textContent='Variante validée. Ouverture…';location.assign(data.result_url);return;}
+    if(data.status==='failed')throw new Error(data.error_message||'La variante n’a pas pu être validée.');
+    const label={preparation:'préparation',analyse:'analyse',preselection:'présélection',generation:'génération',correction:'correction ciblée',validation:'validation',enregistrement:'enregistrement'}[data.stage]||data.stage;
+    message.textContent=`Variante en cours : ${label} (${data.progress} %).`;
+    await new Promise(resolve=>setTimeout(resolve,900));return pollVariant(id,button,message);
+  }
 });

@@ -7,20 +7,20 @@ from collections import defaultdict
 from typing import Callable
 
 from .catalog import effective_technical, normalize_key
-from .compatibility import check as check_compatibility
+from .compatibility import check as check_compatibility, estimate_power
 from .ollama import OllamaError, generate_json
 from .pricing import calculate
 from ..db import utcnow
 
 
 SYSTEM_PROMPT = """Tu es le moteur d'arbitrage commercial d'IAQuote. Le calcul a déjà éliminé les articles indisponibles et présélectionné des choix réalistes. Tu choisis EXCLUSIVEMENT des codes du catalogue compact fourni.
-Travaille par élimination : couvre d'abord les fonctions indispensables, respecte les contraintes, vérifie la cohérence de la plateforme, puis utilise le budget là où le gain est perceptible pour les usages du client. Pour un PC, sélectionne une configuration fonctionnelle et équilibrée. Ne choisis ni écran ni périphérique sauf demande explicite. Privilégie le budget cible ; le plafond commercial ne peut être utilisé que si le bénéfice client est précis et explicitement justifié dans un argument. Un stock boutique positif signifie disponible immédiatement ; un stock central positif signifie commandable. Un pack remplace ses éléments inclus : ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes adaptés au client) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
+Travaille par élimination : couvre d'abord les fonctions indispensables, respecte les contraintes, vérifie la cohérence de la plateforme, puis utilise le budget là où le gain est perceptible pour les usages du client. Pour un PC gaming neuf, un Ryzen 3/Core 3 n'est pas commercialement défendable : sélectionne au minimum un Ryzen 5/Core 5 et une carte mère de gamme cohérente. Choisis un SSD NVMe par défaut, sauf exception explicitement demandée. Dimensionne l'alimentation avec la consommation CPU/GPU, une réserve pour les pics, la recommandation fabricant, la connectique et la qualité ; ne surdimensionne pas sans bénéfice précis. Une variante doit modifier réellement la configuration source et respecter la marque ou le refroidissement demandé. Pour un PC, sélectionne une configuration fonctionnelle et équilibrée. Ne choisis ni écran ni périphérique sauf demande explicite. Privilégie le budget cible ; le plafond commercial ne peut être utilisé que si le bénéfice client est précis et explicitement justifié dans un argument. Un stock boutique positif signifie disponible immédiatement ; un stock central positif signifie commandable. Un pack remplace ses éléments inclus : ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes adaptés au client) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
 
 
 ROLE_TOKENS = [
     ("motherboard", ("carte mere", "motherboard", "mainboard")),
     ("gpu", ("carte graphique", "geforce", "radeon", " gpu ", "rtx ", "rx ")),
-    ("cpu", ("processeur", " cpu ", "ryzen", "core i", "athlon")),
+    ("cpu", ("processeur", " cpu ", "ryzen", "core i", "core 3", "core 5", "core 7", "core 9", "core ultra", "athlon")),
     ("ram", ("memoire", " ram ", "ddr4", "ddr5", "dimm")),
     ("storage", (" ssd ", "disque", "stockage", "nvme", "hdd")),
     ("psu", ("alimentation", "power supply", " psu ", "bloc alim")),
@@ -61,12 +61,15 @@ def _available(row: dict) -> bool:
     return row.get("article_type") in {"service", "software", "pack"} or float(row.get("stock_shop") or 0) > 0 or float(row.get("stock_central") or 0) > 0
 
 
-def _request_profile(needs: str, constraints: str) -> dict:
+def _request_profile(needs: str, constraints: str, variant: str = "main") -> dict:
     text = normalize_key(f"{needs} {constraints}")
     pc = any(token in f" {text} " for token in (" pc ", " ordinateur ", " gaming ", " config ", " tour ", " fortnite ", " roblox ", " dofus "))
     gaming = any(token in text for token in ("jeu", "gaming", "gamer", "fortnite", "roblox", "dofus", "minecraft"))
     dedicated_gpu = gaming and not any(token in text for token in ("sans carte graphique", "gpu integre", "graphique integre"))
-    brand = "amd" if re.search(r"\bamd\b|\bryzen\b", text) else "intel" if re.search(r"\bintel\b|\bcore i", text) else None
+    if variant in {"amd", "intel"}:
+        brand = variant
+    else:
+        brand = "amd" if re.search(r"\bamd\b|\bryzen\b", text) else "intel" if re.search(r"\bintel\b|\bcore(?:\s+i|\s+[3579])", text) else None
     required = ["cpu", "motherboard", "ram", "storage", "psu", "case"] if pc else []
     if pc and dedicated_gpu:
         required.append("gpu")
@@ -79,9 +82,57 @@ def _request_profile(needs: str, constraints: str) -> dict:
     if gaming and not priorities:
         priorities.append("Jeu : équilibre CPU/GPU selon la résolution demandée")
     terms = {word for word in text.split() if len(word) >= 3}
-    return {"text": text, "pc": pc, "gaming": gaming, "brand": brand,
+    storage_exception = any(token in text for token in (
+        "ssd sata", "disque sata", " hdd ", "disque dur", "reparation",
+        "remplacement", "reutiliser", "conserver le stockage", "stockage existant",
+    ))
+    return {"text": text, "pc": pc, "gaming": gaming, "brand": brand, "variant": variant,
+            "storage_exception": storage_exception,
             "required_roles": required, "recommended_roles": recommended,
             "priorities": priorities, "terms": terms}
+
+
+def _row_text(row: dict) -> str:
+    return normalize_key(" ".join(str(row.get(k) or "") for k in (
+        "designation", "category", "brand", "knowledge_text", "technical_json", "manual_technical_json",
+    )))
+
+
+def _cpu_tier(row: dict) -> int | None:
+    text = _row_text(row)
+    match = re.search(r"\bryzen\s*([3579])\b|\bcore(?:\s+ultra)?\s*i?([3579])\b", text)
+    if not match:
+        return None
+    return int(next(value for value in match.groups() if value is not None))
+
+
+def _chipset(row: dict) -> str | None:
+    match = re.search(r"\b(a320|a520|a620|h310|h410|h510|h610)(?!\d)", _row_text(row))
+    return match.group(1) if match else None
+
+
+def _is_nvme(row: dict) -> bool:
+    text = _row_text(row)
+    return bool(re.search(r"\bnvme\b|\bpcie\b|m[.]?2\s*(?:pcie|nvme)", text))
+
+
+def _commercially_allowed(row: dict, profile: dict) -> bool:
+    role = _role(row)
+    text = _row_text(row)
+    if role == "cpu" and profile["brand"]:
+        if profile["brand"] == "amd" and not re.search(r"\bamd\b|\bryzen\b", text):
+            return False
+        if profile["brand"] == "intel" and not re.search(r"\bintel\b|\bcore\b", text):
+            return False
+    if profile["gaming"] and role == "cpu":
+        tier = _cpu_tier(row)
+        if tier is not None and tier < 5:
+            return False
+    if profile["gaming"] and role == "motherboard" and _chipset(row):
+        return False
+    if profile["pc"] and role == "storage" and not profile["storage_exception"]:
+        return _is_nvme(row)
+    return True
 
 
 def _candidate_score(row: dict, profile: dict, budget: float | None) -> float:
@@ -98,6 +149,12 @@ def _candidate_score(row: dict, profile: dict, budget: float | None) -> float:
         # Soft commercial preference only: price, stock and request relevance
         # can still make an AMD card the better choice.
         score += 5
+    if profile["gaming"] and role == "cpu" and (_cpu_tier(row) or 0) >= 5:
+        score += 35
+    if profile["gaming"] and role == "motherboard" and re.search(r"\bb[3-8]\d{2}(?!\d)", haystack):
+        score += 25
+    if profile["pc"] and role == "storage" and _is_nvme(row):
+        score += 40
     price = float(row.get("sale_price_ttc") or row.get("price") or 0)
     if budget and price > budget:
         score -= 100
@@ -133,12 +190,13 @@ def _diverse_shortlist(ranked: list[tuple[float, dict]], role: str, budget: floa
     return selected
 
 
-def _candidate_rows(con, needs: str = "", budget: float | None = None, constraints: str = "", limit_per_group: int = 6, max_candidates: int = 60) -> list[dict]:
+def _candidate_rows(con, needs: str = "", budget: float | None = None, constraints: str = "", limit_per_group: int = 6, max_candidates: int = 60, variant: str = "main") -> list[dict]:
     rows = [dict(r) for r in con.execute("""SELECT * FROM products
         WHERE active=1 AND COALESCE(commercial_status,'active')!='retired'
         ORDER BY (COALESCE(stock_shop,0)>0) DESC, (COALESCE(stock_central,0)>0) DESC, COALESCE(sales_28d,0) DESC""")]
     rows = [row for row in rows if _available(row)]
-    profile = _request_profile(needs, constraints)
+    profile = _request_profile(needs, constraints, variant)
+    rows = [row for row in rows if _commercially_allowed(row, profile)]
     grouped: dict[str, list[tuple[float, dict]]] = defaultdict(list)
     for row in rows:
         grouped[_role(row)].append((_candidate_score(row, profile, budget), row))
@@ -318,7 +376,7 @@ def _budget_ceiling(budget: float | None, tolerance: float = 150.0) -> float | N
 
 
 def _prompt(needs: str, budget: float | None, constraints: str, candidates: list[dict], variant: str = "main", parent: list[dict] | None = None, errors: list[str] | None = None, previous: dict | None = None, budget_tolerance: float = 150.0, knowledge_limit: int = 120) -> str:
-    profile = _request_profile(needs, constraints)
+    profile = _request_profile(needs, constraints, variant)
     request = {
         "besoins": needs,
         "contraintes": constraints,
@@ -328,6 +386,12 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
         "fonctions_indispensables": profile["required_roles"],
         "fonctions_a_prevoir_si_disponibles": profile["recommended_roles"],
         "priorites_usage": profile["priorities"],
+        "principes_commerciaux": [
+            "gaming neuf : Ryzen 5/Core 5 minimum et carte mere de gamme coherente",
+            "SSD NVMe par defaut sauf exception explicite",
+            "alimentation ajustee a la consommation et aux pics, sans surdimensionnement injustifie",
+            "variante differente de la proposition source et conforme au changement demande",
+        ],
         "reperes_budget_par_fonction": {
             role: round(float(budget) * ROLE_BUDGET_SHARES[role], 2)
             for role in profile["required_roles"] if budget is not None and role in ROLE_BUDGET_SHARES
@@ -392,7 +456,15 @@ def _remove_pack_duplicates(con, lines: list[dict]) -> tuple[list[dict], list[st
     return normalized, notes
 
 
-def _validate_selection(con, selection: dict, candidates: list[dict], needs: str, budget: float | None, constraints: str, budget_tolerance: float = 150.0) -> tuple[list[str], list[dict], list[dict]]:
+def _line_code(row: dict) -> str:
+    return str(row.get("product_code") or row.get("code") or "")
+
+
+def _configuration_signature(rows: list[dict]) -> list[tuple[str, float]]:
+    return sorted((_line_code(row), float(row.get("quantity") or 1)) for row in rows if _line_code(row))
+
+
+def _validate_selection(con, selection: dict, candidates: list[dict], needs: str, budget: float | None, constraints: str, budget_tolerance: float = 150.0, variant: str = "main", parent: list[dict] | None = None) -> tuple[list[str], list[dict], list[dict]]:
     by_code = {row["code"]: row for row in candidates}
     normalized, _ = _remove_pack_duplicates(con, selection["lines"])
     chosen = []
@@ -406,7 +478,7 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
         chosen.append(copy)
         if not _available(copy):
             errors.append(f"Article indisponible : {copy['code']}")
-    profile = _request_profile(needs, constraints)
+    profile = _request_profile(needs, constraints, variant)
     roles = {_role(row) for row in chosen}
     for role in profile["required_roles"]:
         if role not in roles:
@@ -415,6 +487,32 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
         cpus = [row for row in chosen if _role(row) == "cpu"]
         if not cpus or profile["brand"] not in normalize_key(" ".join(str(cpus[0].get(k) or "") for k in ("brand", "designation"))):
             errors.append(f"Contrainte processeur {profile['brand'].upper()} non respectée")
+    if profile["gaming"]:
+        cpus = [row for row in chosen if _role(row) == "cpu"]
+        if cpus and (_cpu_tier(cpus[0]) or 99) < 5:
+            errors.append("Positionnement gaming non défendable : Ryzen 5/Core 5 minimum requis")
+        boards = [row for row in chosen if _role(row) == "motherboard"]
+        if boards and _chipset(boards[0]):
+            errors.append(f"Carte mère d'entrée de gamme {_chipset(boards[0]).upper()} non retenue pour un PC gaming neuf")
+    if profile["pc"] and not profile["storage_exception"]:
+        storage = [row for row in chosen if _role(row) == "storage"]
+        if storage and not all(_is_nvme(row) for row in storage):
+            errors.append("Stockage non conforme : un SSD NVMe est requis par défaut")
+
+    if parent:
+        if _configuration_signature(chosen) == _configuration_signature(parent):
+            errors.append("Variante identique à la proposition source : aucun changement réel détecté")
+        if variant in {"amd", "intel"}:
+            parent_cpus = [row for row in parent if _role(row) == "cpu"]
+            chosen_cpus = [row for row in chosen if _role(row) == "cpu"]
+            if parent_cpus and chosen_cpus and _line_code(parent_cpus[0]) == _line_code(chosen_cpus[0]):
+                errors.append(f"Variante {variant.upper()} invalide : le processeur source n'a pas été remplacé")
+            parent_boards = [row for row in parent if _role(row) == "motherboard"]
+            chosen_boards = [row for row in chosen if _role(row) == "motherboard"]
+            source_text = _row_text(parent_cpus[0]) if parent_cpus else ""
+            source_other_brand = (variant == "intel" and re.search(r"\bamd\b|\bryzen\b", source_text)) or (variant == "amd" and re.search(r"\bintel\b|\bcore\b", source_text))
+            if source_other_brand and parent_boards and chosen_boards and _line_code(parent_boards[0]) == _line_code(chosen_boards[0]):
+                errors.append(f"Variante {variant.upper()} invalide : la plateforme/carte mère source n'a pas été adaptée")
     finance = calculate(chosen)
     if budget is not None:
         target = float(budget)
@@ -430,7 +528,36 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
                 )
     compatibility = check_compatibility(chosen, _role)
     errors.extend(issue["message"] for issue in compatibility if issue["severity"] == "error")
+    psus = [row for row in chosen if _role(row) == "psu"]
+    power = estimate_power(chosen, _role)
+    if psus and power["required_psu_w"]:
+        selected_psu = psus[0]
+        selected_w = _number_from_row(selected_psu, "wattage", "power_w", "puissance_w")
+        if selected_w:
+            alternatives = []
+            for row in candidates:
+                if _role(row) != "psu" or row["code"] == selected_psu["code"]:
+                    continue
+                watts = _number_from_row(row, "wattage", "power_w", "puissance_w")
+                if watts and power["required_psu_w"] <= watts < selected_w and _price(row) <= _price(selected_psu):
+                    alternatives.append((watts, row))
+            commercial_text = normalize_key(" ".join(selection.get("arguments") or []))
+            justified = any(token in commercial_text for token in ("evolut", "connect", "rendement", "qualit", "protection", "promotion", "moins cher"))
+            if alternatives and selected_w - min(w for w, _ in alternatives) >= 150 and not justified:
+                best_w, _ = min(alternatives, key=lambda item: (item[0], _price(item[1])))
+                errors.append(f"Alimentation surdimensionnée sans bénéfice justifié : {selected_w:g} W sélectionnés, {best_w:g} W suffisent avec la réserve calculée")
     return errors, chosen, compatibility
+
+
+def _number_from_row(row: dict, *names) -> float | None:
+    technical = effective_technical(_DictRow(row))
+    wanted = {normalize_key(name).replace(" ", "_") for name in names}
+    for key, value in technical.items():
+        if normalize_key(str(key)).replace(" ", "_") in wanted:
+            match = re.search(r"\d+(?:[.,]\d+)?", str(value or ""))
+            if match:
+                return float(match.group(0).replace(",", "."))
+    return None
 
 
 def _insert_proposal(con, relation_id: int, variant: str, parent_id: int | None, selection: dict, chosen: list[dict], compatibility: list[dict], attempts: int) -> int:
@@ -551,15 +678,26 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
         con, needs, budget, constraints,
         int(config.get("GENERATION_CANDIDATES_PER_ROLE", 6)),
         int(config.get("GENERATION_MAX_CANDIDATES", 60)),
+        variant,
     )
     if not candidates:
         raise ValueError("Aucun article disponible ne correspond au catalogue exploitable.")
-    profile = _request_profile(needs, constraints)
+    profile = _request_profile(needs, constraints, variant)
     missing_pool = [role for role in profile["required_roles"] if not any(_role(row) == role for row in candidates)]
     if missing_pool:
         raise ValueError("Le catalogue disponible ne contient pas les composants requis : " + ", ".join(missing_pool))
     notify("preselection", 30, {"candidate_count": len(candidates)})
-    parent = [dict(r) for r in con.execute("SELECT * FROM proposal_lines_v4 WHERE proposal_id=?", (parent_id,))] if parent_id else None
+    parent = None
+    if parent_id:
+        parent = []
+        for raw in con.execute("SELECT * FROM proposal_lines_v4 WHERE proposal_id=?", (parent_id,)):
+            line = dict(raw)
+            code = _line_code(line)
+            product = con.execute("SELECT * FROM products WHERE code=?", (code,)).fetchone()
+            merged = dict(product) if product else {}
+            merged.update({key: value for key, value in line.items() if value is not None})
+            merged["code"] = code
+            parent.append(merged)
     errors: list[str] = []
     previous: dict | None = None
     telemetry = {"prompt_chars": 0, "prompt_tokens": 0, "completion_tokens": 0, "model_calls": 0}
@@ -594,6 +732,8 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
         errors, chosen, compatibility = _validate_selection(
             con, selection, candidates, needs, budget, constraints,
             float(config.get("GENERATION_BUDGET_TOLERANCE", 150)),
+            variant,
+            parent,
         )
         if errors:
             if attempt < max_attempts:

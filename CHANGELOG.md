@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 0.4.4 — Alternatives réelles et cohérence commerciale
+
+- La marque demandée par une variante AMD/Intel prend désormais priorité sur la contrainte de la proposition source.
+- Validation différentielle des variantes : une copie identique n'est jamais enregistrée comme alternative réussie.
+- Une bascule AMD/Intel doit remplacer le processeur et, lorsque la marque source diffère, adapter la carte mère ; la compatibilité de socket reste contrôlée.
+- La page vendeur suit la variante jusqu'à son résultat puis l'ouvre automatiquement ; le bouton de comparaison inclut la proposition source.
+- Filtrage commercial préalable des Ryzen 3/Core 3 et chipsets d'entrée de gamme identifiés pour les PC gaming neufs.
+- Ryzen 5/Core 5 minimum pour le gaming et SSD NVMe par défaut, avec exception explicite pour SATA, réparation ou réemploi.
+- Estimation de la consommation CPU/GPU, ajout de 50 W pour le reste de la configuration et réserve de 30 % pour les pics.
+- Refus d'une alimentation insuffisante et correction d'un surdimensionnement d'au moins 150 W lorsqu'une option suffisante et moins chère existe, sauf bénéfice qualité/évolution explicitement justifié.
+- Version, santé, package Python et tag Docker mis à jour vers `0.4.4` sans changement du schéma 8, du volume ou des identifiants Docker.
+
 ## 0.4.3 — Contexte compact et raisonnement par élimination
 
 - Remplacement du catalogue exhaustif par une présélection diversifiée et plafonnée à 60 candidats par défaut.
