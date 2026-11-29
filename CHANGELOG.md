@@ -3,8 +3,11 @@
 ## 0.4.2 — Fiabilisation
 
 - Correctif de création sur les bases historiques : `POST /api/generations` renseigne désormais tous les champs `NOT NULL` conservés dans `quotes` (`client_need`, `budget_ttc`, `strategy`, `quote_json`) sans reconstruire la table.
-- Écriture adaptative compatible à la fois avec le schéma historique 0.3.x et le schéma neuf 0.4.2 ; données, identifiants et séquences SQLite préservés.
-- Tests de non-régression sur une base historique de 279 produits, une ligne de devis existante et l'API de génération.
+- Réconciliation complète des deux schémas V0.4 de `quote_requests_v4` : les bases historiques conservent `client_name`, `constraints_text` et la relation `proposals_v4.quote_id -> quote_requests_v4.id`, tandis que les installations neuves liées à `quotes` restent prises en charge.
+- Écriture adaptative des instantanés de `proposal_lines_v4`, qu'ils utilisent les colonnes historiques riches (`designation`, `unit_sale_ttc`, stocks et données techniques) ou les colonnes compactes V0.4.2.
+- Historique, variantes et vues vendeur/client compatibles avec les deux modèles de relation, sans ajouter de colonne ambiguë ni réécrire les clés existantes.
+- Les échecs d'initialisation de `POST /api/generations` sont renvoyés en JSON au lieu d'une page HTML.
+- Tests de non-régression sur le schéma historique réel : 279 produits, devis 41, demande 7, proposition 11 et ligne 21 préservés, puis création complète du devis 42 jusqu'à la proposition 12.
 - CI complète : tests, paquet Python, image Docker et publication GHCR des tags `latest` et `0.4.2` sur `main`.
 - Suppression du fallback automatique qui présentait une sélection déterministe comme un devis.
 - Présélection intelligente selon demande, budget, contraintes, stock, pertinence, ventes et données techniques.

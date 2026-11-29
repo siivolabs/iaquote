@@ -8,7 +8,13 @@ from flask import Blueprint, abort, current_app, flash, jsonify, redirect, rende
 
 from .db import connect, health, utcnow
 from .services.catalog import effective_technical
-from .services.proposals import OllamaError, create_quote, generate_proposal, get_proposal
+from .services.proposals import (
+    OllamaError,
+    create_quote,
+    generate_proposal,
+    get_proposal,
+    get_request_for_proposal,
+)
 
 
 bp = Blueprint("main", __name__)
@@ -18,6 +24,33 @@ def _db():
     return connect(current_app.config["DATABASE_PATH"])
 
 
+def _request_columns(con) -> set[str]:
+    return {row["name"] for row in con.execute('PRAGMA table_info("quote_requests_v4")')}
+
+
+def _historical_requests(con) -> bool:
+    return "quote_id" not in _request_columns(con)
+
+
+def _history_rows(con, limit: int = 300):
+    if _historical_requests(con):
+        return con.execute("""SELECT r.id,r.client_name AS customer_name,r.needs,r.budget_ttc,r.status,
+                p.id AS proposal_id,p.total_ttc,r.created_at
+            FROM quote_requests_v4 r
+            LEFT JOIN proposals_v4 p ON p.id=COALESCE(
+                r.selected_proposal_id,
+                (SELECT p2.id FROM proposals_v4 p2 WHERE p2.quote_id=r.id
+                 ORDER BY p2.selected DESC,p2.id DESC LIMIT 1)
+            )
+            ORDER BY r.id DESC LIMIT ?""", (limit,)).fetchall()
+    return con.execute("""SELECT q.id,q.customer_name,r.needs,r.budget_ttc,q.status,
+            p.id AS proposal_id,p.total_ttc,q.created_at
+        FROM quotes q
+        LEFT JOIN quote_requests_v4 r ON r.quote_id=q.id
+        LEFT JOIN proposals_v4 p ON p.quote_id=q.id AND p.selected=1
+        ORDER BY q.id DESC LIMIT ?""", (limit,)).fetchall()
+
+
 @bp.get("/")
 def dashboard():
     con = _db()
@@ -25,10 +58,10 @@ def dashboard():
         stats = {
             "products": con.execute("SELECT COUNT(*) FROM products WHERE active=1").fetchone()[0],
             "available": con.execute("SELECT COUNT(*) FROM products WHERE active=1 AND (stock_shop>0 OR stock_central>0 OR article_type IN ('service','software','pack'))").fetchone()[0],
-            "quotes": con.execute("SELECT COUNT(*) FROM quotes").fetchone()[0],
+            "quotes": con.execute("SELECT COUNT(*) FROM quote_requests_v4").fetchone()[0],
             "proposals": con.execute("SELECT COUNT(*) FROM proposals_v4").fetchone()[0],
         }
-        recent = con.execute("SELECT * FROM quotes ORDER BY id DESC LIMIT 8").fetchall()
+        recent = _history_rows(con, 8)
         failures = con.execute("SELECT * FROM generation_runs_v4 WHERE status='failed' ORDER BY created_at DESC LIMIT 5").fetchall()
         return render_template("dashboard.html", stats=stats, recent=recent, failures=failures)
     finally:
@@ -114,7 +147,7 @@ def _insert_run(con, run_id: str, quote_id: int):
         VALUES(?,?, 'queued','preparation',2,?,?,?)""", (run_id, quote_id, current_app.config["OLLAMA_MODEL"], now, now))
 
 
-def _worker(app, run_id: str, quote_id: int, needs: str, budget: float | None, constraints: str, variant: str, parent_id: int | None):
+def _worker(app, run_id: str, quote_id: int | None, request_id: int, needs: str, budget: float | None, constraints: str, variant: str, parent_id: int | None):
     with app.app_context():
         con = connect(app.config["DATABASE_PATH"])
         def progress(stage: str, pct: int, meta: dict):
@@ -122,7 +155,10 @@ def _worker(app, run_id: str, quote_id: int, needs: str, budget: float | None, c
                 (stage, pct, meta.get("attempt"), meta.get("candidate_count"), json.dumps(meta.get("errors") or [], ensure_ascii=False), utcnow(), run_id))
             con.commit()
         try:
-            proposal_id, result = generate_proposal(con, app.config, quote_id, needs, budget, constraints, variant, parent_id, progress)
+            proposal_id, result = generate_proposal(
+                con, app.config, quote_id, needs, budget, constraints,
+                variant, parent_id, progress, request_id=request_id,
+            )
             con.execute("""UPDATE generation_runs_v4 SET proposal_id=?,status='completed',stage='termine',progress=100,attempts=?,candidate_count=?,duration_ms=?,validation_errors_json='[]',updated_at=? WHERE id=?""",
                 (proposal_id, result["attempts"], result["candidate_count"], result["duration_ms"], utcnow(), run_id))
             con.commit()
@@ -151,14 +187,18 @@ def start_generation():
         return jsonify(error="Les besoins du client sont obligatoires."), 400
     con = _db()
     try:
-        quote_id, _ = create_quote(con, customer, needs, budget, constraints)
+        quote_id, request_id = create_quote(con, customer, needs, budget, constraints)
         run_id = str(uuid.uuid4())
         _insert_run(con, run_id, quote_id)
         con.commit()
+    except Exception as exc:
+        con.rollback()
+        current_app.logger.exception("Impossible d'initialiser la génération")
+        return jsonify(error="Impossible d'enregistrer la demande.", detail=str(exc)), 500
     finally:
         con.close()
     app = current_app._get_current_object()
-    threading.Thread(target=_worker, args=(app, run_id, quote_id, needs, budget, constraints, "main", None), daemon=True).start()
+    threading.Thread(target=_worker, args=(app, run_id, quote_id, request_id, needs, budget, constraints, "main", None), daemon=True).start()
     return jsonify(id=run_id, quote_id=quote_id, status="queued"), 202
 
 
@@ -188,17 +228,26 @@ def start_variant(proposal_id: int):
     try:
         proposal = con.execute("SELECT * FROM proposals_v4 WHERE id=?", (proposal_id,)).fetchone()
         if not proposal: abort(404)
-        req = con.execute("SELECT * FROM quote_requests_v4 WHERE quote_id=? ORDER BY id DESC LIMIT 1", (proposal["quote_id"],)).fetchone()
+        req = get_request_for_proposal(con, proposal)
         if not req: return jsonify(error="Demande source introuvable."), 409
         extra = {"economic":"privilégier le coût sans perdre la cohérence", "performance":"privilégier les performances dans le budget", "amd":"processeur AMD", "intel":"processeur Intel", "watercooling":"refroidissement watercooling", "aircooling":"refroidissement à air"}[variant]
         constraints = f"{req['constraints']} ; variante : {extra}".strip(" ;")
-        run_id = str(uuid.uuid4()); _insert_run(con, run_id, proposal["quote_id"]); con.commit()
-        quote_id, needs, budget = proposal["quote_id"], req["needs"], req["budget_ttc"]
+        request_id = int(req["_request_id"])
+        if _historical_requests(con):
+            linked = con.execute(
+                "SELECT quote_id FROM generation_runs_v4 WHERE proposal_id=? ORDER BY created_at DESC LIMIT 1",
+                (proposal_id,),
+            ).fetchone()
+            quote_id = linked["quote_id"] if linked else None
+        else:
+            quote_id = int(proposal["quote_id"])
+        run_id = str(uuid.uuid4()); _insert_run(con, run_id, quote_id); con.commit()
+        needs, budget = req["needs"], req["budget_ttc"]
     finally:
         con.close()
     app = current_app._get_current_object()
-    threading.Thread(target=_worker, args=(app, run_id, quote_id, needs, budget, constraints, variant, proposal_id), daemon=True).start()
-    return jsonify(id=run_id, quote_id=quote_id, status="queued"), 202
+    threading.Thread(target=_worker, args=(app, run_id, quote_id, request_id, needs, budget, constraints, variant, proposal_id), daemon=True).start()
+    return jsonify(id=run_id, quote_id=quote_id or proposal["quote_id"], status="queued"), 202
 
 
 @bp.get("/propositions/comparer")
@@ -225,7 +274,7 @@ def proposal_seller(proposal_id: int):
     try:
         quote, proposal, lines = get_proposal(con, proposal_id)
         if not proposal: abort(404)
-        request_row = con.execute("SELECT * FROM quote_requests_v4 WHERE quote_id=? ORDER BY id DESC LIMIT 1", (proposal["quote_id"],)).fetchone()
+        request_row = get_request_for_proposal(con, proposal)
         return render_template("proposal_seller.html", quote=quote, proposal=proposal, lines=lines, request_row=request_row,
             arguments=json.loads(proposal["arguments_json"] or "[]"), compatibility=json.loads(proposal["compatibility_json"] or "[]"))
     finally:
@@ -247,9 +296,7 @@ def proposal_client(proposal_id: int):
 def history():
     con = _db()
     try:
-        rows = con.execute("""SELECT q.*,r.needs,r.budget_ttc,p.id proposal_id,p.total_ttc,p.ai_status
-            FROM quotes q LEFT JOIN quote_requests_v4 r ON r.quote_id=q.id
-            LEFT JOIN proposals_v4 p ON p.quote_id=q.id AND p.selected=1 ORDER BY q.id DESC LIMIT 300""").fetchall()
+        rows = _history_rows(con, 300)
         return render_template("history.html", rows=rows)
     finally:
         con.close()

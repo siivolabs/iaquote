@@ -20,7 +20,9 @@ IAQuote est une application locale de préparation de propositions commerciales.
 - tables `products`, `quotes`, `quote_requests_v4`, `proposals_v4`, `proposal_lines_v4`, `pack_items`, enrichissements et données existantes conservées ;
 - migration additive et idempotente vers le schéma 7 ;
 - aucune base SQLite incluse dans le dépôt ou l'archive.
-- création de devis compatible avec les colonnes obligatoires conservées par les bases 0.3.x, sans modification de leur schéma.
+- création de devis compatible avec les colonnes obligatoires conservées par les bases 0.3.x, sans modification de leur schéma ;
+- prise en charge du schéma V0.4 historique (`client_name`, `constraints_text`, propositions liées à la demande) et du schéma compact V0.4.2 ;
+- instantanés de lignes complets dans `proposal_lines_v4`, avec conservation des désignations, prix, stocks, caractéristiques et connaissances du schéma existant.
 
 ## Déploiement
 
