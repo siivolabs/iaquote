@@ -96,7 +96,7 @@ def run_job(database_path: str, config: dict, job_id: int) -> None:
             con.execute("UPDATE enrichment_job_items SET status='running',error=NULL WHERE id=?", (item["id"],))
             con.commit()
             try:
-                response = session.get(url, timeout=(5, 20), headers={"Accept": "application/json", "User-Agent": "IAQuote/0.4.11.2"})
+                response = session.get(url, timeout=(5, 20), headers={"Accept": "application/json", "User-Agent": "IAQuote/0.4.11.3"})
                 if response.status_code in {403, 429}:
                     raise RuntimeError(f"Refus réseau HTTP {response.status_code}; tâche suspendue.")
                 if response.status_code == 404:

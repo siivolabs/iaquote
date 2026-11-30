@@ -171,6 +171,7 @@ CREATE TABLE IF NOT EXISTS qualification_runs (
   qualified_items INTEGER NOT NULL DEFAULT 0,
   review_items INTEGER NOT NULL DEFAULT 0,
   insufficient_items INTEGER NOT NULL DEFAULT 0,
+  not_applicable_items INTEGER NOT NULL DEFAULT 0,
   error_items INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -237,6 +238,7 @@ def init_database(path: str) -> None:
             "model_calls INTEGER NOT NULL DEFAULT 0",
         ):
             _add_column(con, "generation_runs_v4", definition)
+        _add_column(con, "qualification_runs", "not_applicable_items INTEGER NOT NULL DEFAULT 0")
         con.execute("CREATE INDEX IF NOT EXISTS idx_products_active ON products(active,commercial_status)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_products_qualification ON products(active,qualification_status)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_proposals_quote ON proposals_v4(quote_id)")
@@ -245,7 +247,8 @@ def init_database(path: str) -> None:
         con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(8,?)", (utcnow(),))
         con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(9,?)", (utcnow(),))
         con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(10,?)", (utcnow(),))
-        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version','10')")
+        con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(11,?)", (utcnow(),))
+        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version','11')")
 
 
 def health(path: str) -> str:

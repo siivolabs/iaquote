@@ -174,7 +174,7 @@ def qualification():
                FROM products WHERE active=1
                ORDER BY CASE COALESCE(qualification_status,'unqualified')
                    WHEN 'error' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'insufficient' THEN 2
-                   WHEN 'unqualified' THEN 3 ELSE 4 END,designation LIMIT 300"""
+                    WHEN 'unqualified' THEN 3 WHEN 'not_applicable' THEN 4 ELSE 5 END,designation LIMIT 300"""
         ).fetchall()
         rows = []
         for item in items:

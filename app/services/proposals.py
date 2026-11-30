@@ -93,6 +93,13 @@ SERVICE_MARKER_RE = re.compile(r"\s*\[\[IAQUOTE_SERVICES:([a-z_,]*)\]\]\s*", re.
 MEMORY_CARD_RE = re.compile(
     r"\b(?:carte\s+memoire|memory\s+card|micro\s*sd(?:hc|xc)?|microsd(?:hc|xc)?|sdhc|sdxc|compactflash)\b"
 )
+EXTERNAL_STORAGE_RE = re.compile(
+    r"\b(?:disque(?:\s+dur)?\s+externe|ssd\s+externe|external\s+(?:ssd|hdd|drive)|stockage\s+externe)\b"
+)
+POWER_ACCESSORY_RE = re.compile(
+    r"\b(?:adaptateur|adapter|cable|cordon|convertisseur|rallonge)\b.*\b(?:alimentation|molex|sata|pcie|pci\s+express|usb)\b"
+    r"|\b(?:alimentation|molex|sata|pcie|pci\s+express|usb)\b.*\b(?:adaptateur|adapter|cable|cordon|convertisseur|rallonge)\b"
+)
 
 
 def normalize_service_options(value: dict | None) -> dict[str, bool] | None:
@@ -168,6 +175,34 @@ def _is_removable_memory(row: dict) -> bool:
     return bool(MEMORY_CARD_RE.search(text))
 
 
+def functional_family(row: dict) -> str | None:
+    """Return the article's concrete family for qualification purposes.
+
+    ``_role`` deliberately keeps the broad roles required by the proposal
+    engine. Qualification needs a finer distinction: an external SSD and a
+    memory card are storage products, but neither should be checked as an
+    internal NVMe drive. Likewise, a Molex/SATA adapter is not a complete PSU.
+    Category remains the strongest signal and designation only refines it.
+    """
+    category = normalize_key(str(row.get("category") or ""))
+    designation = normalize_key(str(row.get("designation") or row.get("designation_snapshot") or ""))
+    identity = f" {category} {designation} "
+    if MEMORY_CARD_RE.search(identity):
+        return "removable_storage"
+    if EXTERNAL_STORAGE_RE.search(identity):
+        return "external_storage"
+    if POWER_ACCESSORY_RE.search(identity):
+        return "power_accessory"
+    category_role = _role_from_tokens(category, CATEGORY_ROLE_TOKENS)
+    if category_role == "ram":
+        return "ram"
+    if category_role == "storage":
+        return "storage"
+    if category_role == "psu":
+        return "psu"
+    return None
+
+
 def _role(row: dict) -> str:
     """Return the stable primary function of a catalogue item.
 
@@ -183,6 +218,13 @@ def _role(row: dict) -> str:
     manual = _manual_primary_role(row)
     if manual:
         return manual
+    family = functional_family(row)
+    if family == "power_accessory":
+        return "accessory"
+    if family in {"removable_storage", "external_storage", "storage"}:
+        return "storage"
+    if family in {"ram", "psu"}:
+        return family
     # Some real catalogue cards use the generic category "Mémoire". Their
     # designation is nevertheless explicit (microSD/SDXC/etc.). Handle that
     # unambiguous storage identity before the generic RAM category token.

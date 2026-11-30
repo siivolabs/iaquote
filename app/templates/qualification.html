@@ -17,6 +17,7 @@
   <article class="card"><span class="badge success">Qualifiés</span><b>{{ stats.qualified }}</b><small>Données canoniques exploitables</small></article>
   <article class="card"><span class="badge warning">À contrôler</span><b>{{ stats.needs_review }}</b><small>Ambiguïté ou champ utile absent</small></article>
   <article class="card"><span class="badge">Insuffisants</span><b>{{ stats.insufficient }}</b><small>Aucune donnée fiable extraite</small></article>
+  <article class="card"><span class="badge">Non applicables</span><b>{{ stats.not_applicable }}</b><small>Accessoires et services sans grille technique</small></article>
   <article class="card"><span class="badge error">Erreurs</span><b>{{ stats.error }}</b><small>Échec de traitement explicite</small></article>
   <article class="card"><span class="badge">Non traités</span><b>{{ stats.unqualified }}</b><small>Qualification non encore lancée</small></article>
 </section>
@@ -24,7 +25,7 @@
 {% if last_run %}
 <section class="card run-summary">
   <div class="card-head"><div><span class="eyebrow">DERNIÈRE EXÉCUTION</span><h2>Lot n° {{ last_run.id }}</h2></div><span class="badge {{ 'success' if last_run.status=='completed' else 'warning' }}">{{ last_run.status }}</span></div>
-  <p>{{ last_run.total_items }} articles · {{ last_run.qualified_items }} qualifiés · {{ last_run.review_items }} à contrôler · {{ last_run.insufficient_items }} insuffisants · {{ last_run.error_items }} erreurs.</p>
+  <p>{{ last_run.total_items }} articles · {{ last_run.qualified_items }} qualifiés · {{ last_run.review_items }} à contrôler · {{ last_run.insufficient_items }} insuffisants · {{ last_run.not_applicable_items }} non applicables · {{ last_run.error_items }} erreurs.</p>
 </section>
 {% endif %}
 
@@ -36,7 +37,7 @@
       <tr>
         <td><code>{{ p.code }}</code></td>
         <td><b>{{ p.designation }}</b><small>{{ p.category }}</small></td>
-        <td><span class="badge {{ 'success' if p.qualification_status=='qualified' else 'error' if p.qualification_status=='error' else 'warning' if p.qualification_status=='needs_review' else '' }}">{{ p.qualification_status or 'unqualified' }}</span></td>
+        <td><span class="badge {{ 'success' if p.qualification_status=='qualified' else 'error' if p.qualification_status=='error' else 'warning' if p.qualification_status=='needs_review' else '' }}">{{ {'qualified':'Qualifié','needs_review':'À contrôler','insufficient':'Insuffisant','not_applicable':'Non applicable','error':'Erreur','unqualified':'Non traité'}.get(p.qualification_status or 'unqualified', p.qualification_status) }}</span></td>
         <td>{{ ('%.0f'|format((p.qualification_confidence or 0)*100)) }} %</td>
         <td>{% if p.issues %}{{ p.issues[0].message }}{% else %}<span class="okline">Aucune anomalie détectée</span>{% endif %}</td>
         <td><a href="{{ url_for('main.product_edit', code=p.code) }}">Contrôler</a></td>

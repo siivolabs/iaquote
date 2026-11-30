@@ -1,6 +1,17 @@
-# IAQuote 0.4.11.2
+# IAQuote 0.4.11.3
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.11.2 fiabilise la mémoire et les dimensions des ventirads, verrouille les composants étrangers à une correction ciblée et trace les références de chaque tentative.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.11.3 applique une qualification propre à chaque famille fonctionnelle et distingue les articles pour lesquels aucun contrôle technique n'est applicable.
+
+## Correction V0.4.11.3
+
+- la catégorie commerciale prime pour distinguer RAM, stockage amovible, stockage externe, alimentation complète et accessoire d'alimentation ;
+- une mémoire PC Kingston est qualifiée comme RAM, sans exigence d'interface NVMe ;
+- une carte mémoire est contrôlée comme stockage amovible et un disque externe comme stockage externe, sans appliquer la grille d'un SSD interne ;
+- un adaptateur Molex/SATA est classé comme accessoire et ne doit plus publier d'avertissement de puissance PSU ;
+- les champs canoniques automatiques hors contexte sont retirés lors de la requalification, tandis que le JSON source et les corrections manuelles restent intacts ;
+- le nouvel état `not_applicable` distingue les accessoires, services, logiciels et packs des fiches réellement insuffisantes ;
+- le schéma 11 ajoute uniquement le compteur `qualification_runs.not_applicable_items` ;
+- le référentiel contient désormais 46 diagnostics déterministes.
 
 ## Correction V0.4.11.2
 
@@ -11,7 +22,7 @@ IAQuote est une application locale de préparation de propositions commerciales.
 - lors d'une correction, seules les familles responsables des erreurs déterministes peuvent changer ; par exemple, une alimentation insuffisante ne peut plus remplacer la RAM ;
 - chaque tentative journalise les références proposées par Qwen3, les références effectivement conservées, les rôles modifiables et les ajouts/suppressions ;
 - aucune réponse complète ni raisonnement interne du modèle n'est conservé ;
-- le référentiel contient désormais 43 diagnostics déterministes.
+- le référentiel contenait alors 43 diagnostics déterministes.
 
 ## Correction V0.4.11.1 conservée
 
@@ -26,17 +37,17 @@ IAQuote est une application locale de préparation de propositions commerciales.
 
 - les 11 défauts historiques du référentiel v0.4.9 passent à l'état **corrigé** ;
 - le catalogue conserve séparément le JSON enrichi original, les corrections manuelles prioritaires et le JSON normalisé ;
-- chaque article reçoit un état `qualified`, `needs_review`, `insufficient` ou `error`, une confiance, une liste d'anomalies, une empreinte de source et une date de traitement ;
+- chaque article reçoit un état `qualified`, `needs_review`, `insufficient`, `not_applicable` ou `error`, une confiance, une liste d'anomalies, une empreinte de source et une date de traitement ;
 - **Administration → Qualification du catalogue** traite les articles existants sans accès Internet et présente les contrôles à effectuer ;
 - la même qualification est rejouée après une modification vendeur ou un nouvel enrichissement ;
 - l'enrichissement dispose à nouveau d'un bouton de lancement et reste fail-closed : une requête JSON à la fois, hôtes autorisés, arrêt sur refus réseau ;
 - la navigation principale contient uniquement **Nouveau devis** et **Catalogue** ; les fonctions secondaires sont regroupées sous **Administration** ;
 - les diagnostics sont exportables en JSON ou CSV ;
-- la migration vers le schéma 10 est strictement additive et ne modifie ni les identifiants ni le volume Docker.
+- les migrations vers les schémas 10 et 11 sont strictement additives et ne modifient ni les identifiants ni le volume Docker.
 
 ## Référentiel de diagnostics conservé de V0.4.10
 
-- 43 diagnostics déterministes couvrent la classification, la normalisation, les compatibilités, les contraintes commerciales et les prestations ;
+- 46 diagnostics déterministes couvrent la classification, la normalisation, les compatibilités, les contraintes commerciales et les prestations ;
 - l'écran **Diagnostics** permet de lancer toute la suite ou une seule catégorie, puis d'afficher les résultats et erreurs détaillés avec la version testée ;
 - la ligne de commande `python -m app.diagnostics --pretty` exécute le même référentiel ;
 - chaque catégorie s'exécute dans un processus enfant limité à une suite prédéfinie ; SQLite et le réseau sont interdits pendant le test, donc aucune écriture de production et aucun appel Ollama ne sont possibles ;
@@ -107,7 +118,7 @@ Chaque génération conserve dans `generation_runs_v4` :
 - les tokens d'entrée et de sortie réellement rapportés par Ollama ;
 - le nombre d'appels au modèle, la durée et la raison d'échec.
 
-Le schéma 9 ajoute uniquement `generation_events_v4`. Chaque événement contient l'étape, la progression, le niveau, un message lisible, des détails techniques JSON et son horodatage. En V0.4.11.2, ces détails existants enregistrent aussi les références avant/après correction et les rôles autorisés, sans migration de schéma. Les quatre compteurs Ollama restent dans `generation_runs_v4`.
+Le schéma 9 ajoute uniquement `generation_events_v4`. Chaque événement contient l'étape, la progression, le niveau, un message lisible, des détails techniques JSON et son horodatage. Depuis la V0.4.11.2, ces détails existants enregistrent aussi les références avant/après correction et les rôles autorisés. Les quatre compteurs Ollama restent dans `generation_runs_v4`.
 
 ## Compatibilité
 
@@ -115,7 +126,7 @@ Le schéma 9 ajoute uniquement `generation_events_v4`. Chaque événement contie
 - données, identifiants et séquences SQLite historiques conservés ;
 - schéma V0.4 historique (`client_name`, `constraints_text`, propositions liées à la demande) et schéma compact pris en charge ;
 - aucune base SQLite incluse dans le dépôt ou l'archive ;
-- schéma 10 additif et initialisation idempotente ; aucune table historique n'est reconstruite.
+- schéma 11 additif et initialisation idempotente ; aucune table historique n'est reconstruite.
 
 ## Variables de génération
 
@@ -138,12 +149,12 @@ Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre d
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.11.2`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.11.3`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.11.2"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.11.3"}`.
 
 ## Développement
 

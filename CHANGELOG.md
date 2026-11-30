@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.4.11.3 — Qualification par famille fonctionnelle
+
+- Classification hiérarchique de la RAM, du stockage amovible, du stockage externe, des alimentations complètes et des accessoires d'alimentation.
+- Grilles de qualification distinctes : aucune interface NVMe exigée pour une carte mémoire ou un disque externe, aucune puissance PSU exigée pour un adaptateur.
+- Nettoyage des champs canoniques automatiques hors contexte sans réécriture de `technical_json` ni perte des corrections manuelles.
+- Nouvel état `not_applicable` et compteur de lot dédié pour séparer les accessoires et services des fiches insuffisantes.
+- Ajout des diagnostics `CLS-007` à `CLS-009` et de tests couvrant les quatre références réelles observées.
+- Migration additive vers le schéma 11 : une colonne de compteur sur `qualification_runs`, sans reconstruction de table ni changement d'identifiant.
+- Version, santé, paquet Python et tag de publication mis à jour vers `0.4.11.3`.
+
 ## 0.4.11.2 — Mémoire gaming et corrections ciblées verrouillées
 
 - Distinction explicite des cartes microSD/SDHC/SDXC et de la RAM malgré la catégorie générique « Mémoire ».

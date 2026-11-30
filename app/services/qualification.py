@@ -54,27 +54,69 @@ _REQUIRED_ANY = {
     "motherboard": (("socket", "sockets"), ("memory_type", "memory_types")),
     "ram": (("memory_type", "memory_types"), ("capacity_gb", "memory_form_factor")),
     "storage": (("storage_interface", "nvme"), ("capacity_gb",)),
+    "removable_storage": (("capacity_gb",),),
+    "external_storage": (("capacity_gb",),),
     "gpu": (("length_mm", "power_w", "recommended_psu_w"),),
     "psu": (("wattage_w",),),
     "case": (("max_gpu_length_mm", "max_cpu_cooler_height_mm"),),
     "cooler": (("socket", "sockets", "cooling_capacity_w", "cooler_height_mm"),),
 }
 
+_NON_APPLICABLE_ROLES = {"accessory", "power_accessory"}
+
+_ROLE_ALLOWED_FIELDS = {
+    "ram": {"memory_type", "memory_types", "memory_form_factor", "capacity_gb"},
+    "storage": {"storage_interface", "nvme", "capacity_gb", "length_mm", "thickness_mm"},
+    "removable_storage": {"capacity_gb"},
+    "external_storage": {"storage_interface", "nvme", "capacity_gb", "length_mm", "thickness_mm"},
+    "power_accessory": {"power_connectors", "pcie_connectors"},
+}
+
 
 def _primary_role(data: dict) -> str:
     # Delayed import avoids a normalization/proposal import cycle.
-    from .proposals import _role
+    from .proposals import _role, functional_family
 
     try:
-        return _role(data)
+        role = _role(data)
+        family = functional_family(data)
+        if role == "storage" and family in {"removable_storage", "external_storage", "storage"}:
+            return family
+        if role == "accessory" and family == "power_accessory":
+            return family
+        return role
     except Exception:
         return str(data.get("article_type") or "other")
+
+
+def _role_appropriate_normalized(data: dict, role: str, normalized: dict) -> dict:
+    """Remove automatic fields that do not describe the article's function.
+
+    The enriched source is never rewritten. Canonical values explicitly
+    supplied by a seller remain preserved even when they fall outside the
+    automatic family allow-list.
+    """
+    allowed = _ROLE_ALLOWED_FIELDS.get(role)
+    if allowed is None:
+        return normalized
+    manual_only = {
+        **data,
+        "technical_json": "{}",
+        "normalized_technical_json": "{}",
+    }
+    manual_keys = set(normalized_technical(manual_only))
+    return {
+        key: value
+        for key, value in normalized.items()
+        if key in allowed or key in manual_keys
+    }
 
 
 def qualify_product(row) -> Qualification:
     data = _row_dict(row)
     role = _primary_role(data)
     normalized = normalized_technical({**data, "normalized_technical_json": "{}"})
+    normalized = _role_appropriate_normalized(data, role, normalized)
     manual = _as_dict(data.get("manual_technical_json"))
     issues: list[dict] = []
 
@@ -91,8 +133,8 @@ def qualify_product(row) -> Qualification:
             "message": "Plusieurs générations de mémoire sont présentes ; une validation vendeur est nécessaire.",
         })
 
-    if str(data.get("article_type") or "hardware") in {"service", "software", "pack"}:
-        status, confidence = "qualified", 1.0
+    if str(data.get("article_type") or "hardware") in {"service", "software", "pack"} or role in _NON_APPLICABLE_ROLES:
+        status, confidence = "not_applicable", 1.0
     elif not normalized:
         status, confidence = "insufficient", 0.0
         issues.append({
@@ -149,8 +191,8 @@ def qualify_catalog(con, *, only_unqualified: bool = False) -> dict:
     now = utcnow()
     con.execute(
         """INSERT INTO qualification_runs(status,total_items,qualified_items,review_items,
-                                           insufficient_items,error_items,created_at,updated_at)
-           VALUES('running',0,0,0,0,0,?,?)""",
+                                           insufficient_items,not_applicable_items,error_items,created_at,updated_at)
+           VALUES('running',0,0,0,0,0,0,?,?)""",
         (now, now),
     )
     run_id = int(con.execute("SELECT last_insert_rowid()").fetchone()[0])
@@ -158,7 +200,7 @@ def qualify_catalog(con, *, only_unqualified: bool = False) -> dict:
     if only_unqualified:
         query += " AND COALESCE(qualification_status,'unqualified')='unqualified'"
     codes = [row[0] for row in con.execute(query + " ORDER BY code")]
-    counts = {"qualified": 0, "needs_review": 0, "insufficient": 0, "error": 0}
+    counts = {"qualified": 0, "needs_review": 0, "insufficient": 0, "not_applicable": 0, "error": 0}
     for code in codes:
         try:
             result = persist_qualification(con, code)
@@ -172,8 +214,8 @@ def qualify_catalog(con, *, only_unqualified: bool = False) -> dict:
             )
     con.execute(
         """UPDATE qualification_runs SET status='completed',total_items=?,qualified_items=?,
-               review_items=?,insufficient_items=?,error_items=?,updated_at=? WHERE id=?""",
-        (len(codes), counts["qualified"], counts["needs_review"], counts["insufficient"], counts["error"], utcnow(), run_id),
+               review_items=?,insufficient_items=?,not_applicable_items=?,error_items=?,updated_at=? WHERE id=?""",
+        (len(codes), counts["qualified"], counts["needs_review"], counts["insufficient"], counts["not_applicable"], counts["error"], utcnow(), run_id),
     )
     return {"run_id": run_id, "total": len(codes), **counts}
 
@@ -183,7 +225,7 @@ def qualification_stats(con) -> dict:
         """SELECT COALESCE(qualification_status,'unqualified') AS status,COUNT(*) AS count
            FROM products WHERE active=1 GROUP BY COALESCE(qualification_status,'unqualified')"""
     ).fetchall()
-    result = {"qualified": 0, "needs_review": 0, "insufficient": 0, "error": 0, "unqualified": 0}
+    result = {"qualified": 0, "needs_review": 0, "insufficient": 0, "not_applicable": 0, "error": 0, "unqualified": 0}
     for row in rows:
         result[row["status"]] = int(row["count"])
     result["total"] = sum(result.values())
