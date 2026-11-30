@@ -1,40 +1,42 @@
-# Migration vers IAQuote 0.4.10
+# Migration vers IAQuote 0.4.11
 
 La migration est exécutée au démarrage dans une transaction. Elle ne supprime, ne renomme et ne reconstruit aucune table ou colonne.
 
-## Schéma 9 inchangé
+## Schéma 10 additif
 
-La V0.4.10 conserve intégralement le schéma 9 de la V0.4.9. Aucune table ni colonne n'est ajoutée. Les tables de devis, d'enrichissement, de progression et tous leurs identifiants restent inchangés.
+La V0.4.11 conserve toutes les tables historiques et ajoute uniquement :
 
-La V0.4.10 n'apporte aucune correction au moteur de génération ou de validation. Elle ajoute uniquement un référentiel de diagnostics en lecture seule et son écran d'administration. Tous les comportements de la V0.4.9 restent actifs, notamment les références `106002`, `S1960012` et `C03E0001` pour Montage, BIOS et Installation :
+- `products.normalized_technical_json` : vue canonique régénérable ;
+- `products.qualification_status` : `unqualified`, `qualified`, `needs_review`, `insufficient` ou `error` ;
+- `products.qualification_issues_json` : anomalies et incertitudes explicites ;
+- `products.qualification_confidence` ;
+- `products.qualification_source_hash` : empreinte des sources utilisées ;
+- `products.qualified_at` ;
+- `qualification_runs` : historique synthétique des lots de qualification.
 
-- les choix de prestations sont mémorisés dans la demande existante, sans nouvelle colonne ;
-- le JSON enrichi original reste inchangé et la normalisation est calculée en lecture seule ;
-- les corrections manuelles restent prioritaires ;
-- les écritures adaptatives V0.4.7, dont `imported_at` et les coûts inconnus à `NULL`, restent actives ;
-- les enrichissements, caractéristiques manuelles, identifiants et séquences restent en place ;
-- aucune copie, reconstruction ou réimportation du catalogue n'est effectuée.
+`technical_json` et `manual_technical_json` ne sont jamais remplacés par la migration. Les corrections manuelles restent prioritaires et le JSON normalisé peut être supprimé puis reconstruit à tout moment.
 
-Le mécanisme d'écriture adaptative des devis reste lui aussi inchangé :
-
-- `quotes` reçoit les champs historiques obligatoires lorsqu'ils existent ;
-- le schéma V0.4 historique conserve `client_name`, `constraints_text` et la relation `proposals_v4.quote_id -> quote_requests_v4.id` ;
-- le schéma compact conserve sa relation par `quotes.id` ;
-- les lignes de proposition utilisent les colonnes d'instantané déjà présentes.
-
-Aucune colonne `quote_id` n'est ajoutée à une table historique et aucune clé existante n'est remappée.
+Les tables de devis, propositions, enrichissements et génération restent intactes. Aucun identifiant, aucune séquence et aucune clé étrangère historique n'est remappé.
 
 ## Procédure sûre
 
 ```bash
 docker run --rm --user 0:0 -v iaquote_iaquote_data:/data:ro \
-  -v "$PWD":/backup alpine sh -c 'cp /data/devisia.sqlite /backup/devisia-before-0.4.10.sqlite'
+  -v "$PWD":/backup alpine sh -c 'cp /data/devisia.sqlite /backup/devisia-before-0.4.11.sqlite'
 ```
 
 Déployer ensuite sans supprimer `iaquote_iaquote_data` et sans modifier l'utilisateur `10001:0`.
 
-La suite de développement continue de recréer ses propres bases temporaires. Le nouveau référentiel embarqué ne crée aucune base : il bloque explicitement SQLite et le réseau dans ses processus enfants, puis vérifie classification, normalisation, compatibilités, contraintes commerciales et prestations avec des fiches figées.
+Après démarrage :
+
+1. vérifier `/api/health` et la version `0.4.11` ;
+2. ouvrir **Administration → Diagnostics** et exécuter les 39 contrôles ;
+3. vérifier que 11 contrôles historiques sont indiqués comme corrigés et qu'aucune régression n'est signalée ;
+4. ouvrir **Administration → Qualification du catalogue** ;
+5. lancer d'abord la qualification de l'existant, puis examiner les états `needs_review` et `insufficient`.
+
+L'enrichissement externe reste désactivé tant que `ENRICHMENT_URL_TEMPLATE` et `ENRICHMENT_ALLOWED_HOSTS` ne sont pas explicitement configurés.
 
 ## Retour arrière
 
-Arrêter 0.4.10 puis redéployer l'image 0.4.9. Le schéma est identique ; aucune suppression de table ni restauration n'est nécessaire. Restaurer la sauvegarde uniquement si les données applicatives créées après le déploiement doivent elles aussi revenir à leur état antérieur.
+La V0.4.10 ignore les nouvelles colonnes et la nouvelle table. Un retour applicatif reste donc possible sans suppression de schéma. Restaurer la sauvegarde uniquement si les données créées ou qualifiées après le déploiement doivent elles aussi revenir à leur état antérieur.

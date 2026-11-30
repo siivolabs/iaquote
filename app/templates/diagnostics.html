@@ -5,7 +5,7 @@
   <div>
     <span class="eyebrow">ADMINISTRATION · TESTS ISOLÉS</span>
     <h1>Diagnostics IAQuote v{{ config.VERSION }}</h1>
-    <p>Exécute les contrôles prédéfinis sans écriture SQLite, sans réseau et sans appel à Ollama. Les défauts historiques de la v{{ baseline.version }} restent visibles et ne sont jamais comptés comme des réussites.</p>
+    <p>Exécute les contrôles prédéfinis sans écriture SQLite, sans réseau et sans appel à Ollama. Les défauts historiques de la v{{ baseline.version }} restent visibles et passent à l'état « corrigé » lorsqu'un test réussit.</p>
   </div>
   <form method="post" class="diagnostic-runner">
     <label for="diagnostic-category">Périmètre</label>
@@ -14,6 +14,7 @@
       {% for category in categories %}<option value="{{ category.key }}"{% if selected == category.key %} selected{% endif %}>{{ category.label }}</option>{% endfor %}
     </select>
     <button class="button primary" type="submit">Lancer les tests</button>
+    <div class="export-actions"><a href="{{ url_for('main.diagnostics_export', format='json', category=selected) }}">Exporter JSON</a><a href="{{ url_for('main.diagnostics_export', format='csv', category=selected) }}">Exporter CSV</a></div>
   </form>
 </section>
 
@@ -21,7 +22,7 @@
 
 <section class="diagnostic-overview">
   <article class="card"><span class="badge">Version testée</span><b>v{{ config.VERSION }}</b><small>Référence des défauts : v{{ baseline.version }}</small></article>
-  <article class="card"><span class="badge warning">Défauts connus</span><b>{{ baseline.known_defects }}</b><small>Documentés, non corrigés en v{{ config.VERSION }}</small></article>
+  <article class="card"><span class="badge warning">Défauts suivis</span><b>{{ baseline.known_defects }}</b><small>Référence historique v{{ baseline.version }}</small></article>
   <article class="card"><span class="badge success">Isolation</span><b>3 protections</b><small>SQLite · réseau · IA bloqués dans le processus de test</small></article>
 </section>
 
@@ -81,7 +82,7 @@
 </section>
 
 <section class="card baseline-list">
-  <div class="card-head"><div><span class="eyebrow">ÉTAT DE RÉFÉRENCE</span><h2>Défauts existants de la v{{ baseline.version }}</h2></div></div>
+  <div class="card-head"><div><span class="eyebrow">ÉTAT DE RÉFÉRENCE</span><h2>Défauts historiques de la v{{ baseline.version }}</h2></div></div>
   <div class="table-wrap"><table>
     <thead><tr><th>ID</th><th>Défaut</th><th>Attendu</th><th>Observé</th><th>Composant</th></tr></thead>
     <tbody>{% for item in baseline['items'] %}<tr><td><code>{{ item.id }}</code></td><td>{{ item.title }}</td><td>{{ item.expected }}</td><td>{{ item.observed }}</td><td><code>{{ item.component }}</code></td></tr>{% endfor %}</tbody>

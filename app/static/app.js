@@ -65,4 +65,24 @@ document.addEventListener('DOMContentLoaded', () => {
     message.textContent=data.message || `Variante en cours : ${label} (${data.progress} %).`;
     await new Promise(resolve=>setTimeout(resolve,900));return pollVariant(id,button,message);
   }
+  const enrichmentJob = document.querySelector('[data-enrichment-job]');
+  if (enrichmentJob && ['queued','running'].includes(document.querySelector('#enrichment-job-status')?.textContent.trim())) {
+    const jobId = enrichmentJob.dataset.enrichmentJob;
+    const pollEnrichment = async () => {
+      try {
+        const response = await fetch(`/api/admin/enrichissements/${jobId}`, {cache:'no-store'});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Suivi indisponible.');
+        const ratio = data.total_items ? Math.round(data.processed_items / data.total_items * 100) : 100;
+        document.querySelector('#enrichment-job-status').textContent = data.status;
+        document.querySelector('#enrichment-job-bar').style.width = `${ratio}%`;
+        document.querySelector('#enrichment-job-detail').textContent = `${data.processed_items} / ${data.total_items} articles traités`;
+        if (['completed','suspended'].includes(data.status)) { setTimeout(() => location.reload(), 700); return; }
+        setTimeout(pollEnrichment, 1200);
+      } catch (error) {
+        document.querySelector('#enrichment-job-detail').textContent = error.message;
+      }
+    };
+    pollEnrichment();
+  }
 });

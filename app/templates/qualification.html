@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block title %}Qualification du catalogue · IAQuote{% endblock %}
+{% block content %}
+<section class="page-head inline">
+  <div>
+    <span class="eyebrow">ADMINISTRATION · DONNÉES TECHNIQUES</span>
+    <h1>Qualification du catalogue</h1>
+    <p>Structure les enrichissements déjà enregistrés, conserve les JSON d'origine et signale les informations ambiguës au lieu de les inventer.</p>
+  </div>
+  <form method="post" class="qualification-runner">
+    <label class="checkline"><input type="checkbox" name="only_unqualified" value="1"> Uniquement les articles non traités</label>
+    <button class="button primary" type="submit">Qualifier le catalogue</button>
+  </form>
+</section>
+
+<section class="diagnostic-overview qualification-overview">
+  <article class="card"><span class="badge success">Qualifiés</span><b>{{ stats.qualified }}</b><small>Données canoniques exploitables</small></article>
+  <article class="card"><span class="badge warning">À contrôler</span><b>{{ stats.needs_review }}</b><small>Ambiguïté ou champ utile absent</small></article>
+  <article class="card"><span class="badge">Insuffisants</span><b>{{ stats.insufficient }}</b><small>Aucune donnée fiable extraite</small></article>
+  <article class="card"><span class="badge error">Erreurs</span><b>{{ stats.error }}</b><small>Échec de traitement explicite</small></article>
+  <article class="card"><span class="badge">Non traités</span><b>{{ stats.unqualified }}</b><small>Qualification non encore lancée</small></article>
+</section>
+
+{% if last_run %}
+<section class="card run-summary">
+  <div class="card-head"><div><span class="eyebrow">DERNIÈRE EXÉCUTION</span><h2>Lot n° {{ last_run.id }}</h2></div><span class="badge {{ 'success' if last_run.status=='completed' else 'warning' }}">{{ last_run.status }}</span></div>
+  <p>{{ last_run.total_items }} articles · {{ last_run.qualified_items }} qualifiés · {{ last_run.review_items }} à contrôler · {{ last_run.insufficient_items }} insuffisants · {{ last_run.error_items }} erreurs.</p>
+</section>
+{% endif %}
+
+<section class="card table-wrap">
+  <div class="card-head"><div><span class="eyebrow">RÉSULTATS</span><h2>État article par article</h2></div><span class="badge">{{ stats.total }} actifs</span></div>
+  <table>
+    <thead><tr><th>Référence</th><th>Article</th><th>État</th><th>Confiance</th><th>Contrôle</th><th></th></tr></thead>
+    <tbody>{% for p in items %}
+      <tr>
+        <td><code>{{ p.code }}</code></td>
+        <td><b>{{ p.designation }}</b><small>{{ p.category }}</small></td>
+        <td><span class="badge {{ 'success' if p.qualification_status=='qualified' else 'error' if p.qualification_status=='error' else 'warning' if p.qualification_status=='needs_review' else '' }}">{{ p.qualification_status or 'unqualified' }}</span></td>
+        <td>{{ ('%.0f'|format((p.qualification_confidence or 0)*100)) }} %</td>
+        <td>{% if p.issues %}{{ p.issues[0].message }}{% else %}<span class="okline">Aucune anomalie détectée</span>{% endif %}</td>
+        <td><a href="{{ url_for('main.product_edit', code=p.code) }}">Contrôler</a></td>
+      </tr>
+    {% else %}<tr><td colspan="6" class="empty">Aucun article.</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endblock %}

@@ -186,6 +186,15 @@ def cooling_kind(row: dict | None) -> str | None:
     text = _row_text(row)
     if not text:
         return None
+    identity = normalize_key(" ".join(str((row or {}).get(name) or "") for name in (
+        "designation", "designation_snapshot", "category",
+    )))
+    # A case can advertise radiator/watercooling support without itself being a
+    # CPU cooling device. Product identity wins over secondary capabilities.
+    if re.search(r"\bboitier\b|\bchassis\b|\btour pc\b", identity) and not re.search(
+        r"ventirad|cpu cooler|refroidissement (?:cpu|processeur)", identity
+    ):
+        return None
     if re.search(r"ventilateur (?:de )?boitier|case fan|chassis fan|\barctic p\d+\b|\b(?:80|92|120|140|200)\s*mm fan\b", text):
         return "case_fan"
     if re.search(r"watercool|ventirad|cpu cooler|refroidissement (?:cpu|processeur)|\baio\b|radiateur (?:cpu|processeur)", text):
@@ -317,6 +326,8 @@ def check(lines: list[dict], role_getter) -> list[dict]:
             case_height = normalized_technical(case).get("max_cpu_cooler_height_mm") or _power_value(case, "max_cpu_cooler_height_mm", "cooler_clearance_mm", "hauteur_ventirad_max_mm")
             if cooler_height and case_height and cooler_height > case_height:
                 issues.append({"severity": "error", "rule": "cooler_height", "message": f"Ventirad trop haut pour le boîtier ({cooler_height:g} mm > {case_height:g} mm)."})
+            elif case_height and not cooler_height:
+                issues.append({"severity": "warning", "rule": "cooler_height", "message": "Hauteur du ventirad inconnue : compatibilité avec le boîtier à vérifier."})
     if cpu and not cooler:
         cpu_normalized = normalized_technical(cpu)
         included = cpu_normalized.get("cooler_included")

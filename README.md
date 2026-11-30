@@ -1,16 +1,28 @@
-# IAQuote 0.4.10
+# IAQuote 0.4.11
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.10 ajoute un référentiel automatisé et un centre de diagnostics, sans modifier le comportement fonctionnel de la v0.4.9.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.11 transforme les enrichissements hétérogènes en données canoniques traçables, corrige les défauts reproduits par la v0.4.10 et simplifie l'accès aux fonctions quotidiennes.
 
-## Nouveautés V0.4.10
+## Nouveautés V0.4.11
+
+- les 11 défauts historiques du référentiel v0.4.9 passent à l'état **corrigé** ;
+- le catalogue conserve séparément le JSON enrichi original, les corrections manuelles prioritaires et le JSON normalisé ;
+- chaque article reçoit un état `qualified`, `needs_review`, `insufficient` ou `error`, une confiance, une liste d'anomalies, une empreinte de source et une date de traitement ;
+- **Administration → Qualification du catalogue** traite les articles existants sans accès Internet et présente les contrôles à effectuer ;
+- la même qualification est rejouée après une modification vendeur ou un nouvel enrichissement ;
+- l'enrichissement dispose à nouveau d'un bouton de lancement et reste fail-closed : une requête JSON à la fois, hôtes autorisés, arrêt sur refus réseau ;
+- la navigation principale contient uniquement **Nouveau devis** et **Catalogue** ; les fonctions secondaires sont regroupées sous **Administration** ;
+- les diagnostics sont exportables en JSON ou CSV ;
+- la migration vers le schéma 10 est strictement additive et ne modifie ni les identifiants ni le volume Docker.
+
+## Référentiel de diagnostics conservé de V0.4.10
 
 - 39 diagnostics déterministes couvrent la classification, la normalisation, les compatibilités, les contraintes commerciales et les prestations ;
 - l'écran **Diagnostics** permet de lancer toute la suite ou une seule catégorie, puis d'afficher les résultats et erreurs détaillés avec la version testée ;
 - la ligne de commande `python -m app.diagnostics --pretty` exécute le même référentiel ;
 - chaque catégorie s'exécute dans un processus enfant limité à une suite prédéfinie ; SQLite et le réseau sont interdits pendant le test, donc aucune écriture de production et aucun appel Ollama ne sont possibles ;
-- les 11 défauts présents dans le code v0.4.9 sont figés dans `BASELINE_V049.md` et affichés comme **défauts connus**, jamais comme réussites ;
-- une réussite future d'un test historiquement défaillant est signalée comme **corrigée**, tandis qu'un nouvel échec est signalé comme régression ;
-- aucune correction fonctionnelle : moteur, règles commerciales, prestations, schéma SQLite, Docker, Ollama et écrans existants restent inchangés.
+- les 11 défauts présents dans le code v0.4.9 restent figés dans `BASELINE_V049.md` et sont désormais affichés comme **corrigés** ;
+- un nouvel échec reste signalé comme régression ;
+- SQLite et le réseau restent interdits dans les processus de diagnostic.
 
 ## Fonctionnalités V0.4.9 conservées
 
@@ -21,7 +33,7 @@ IAQuote est une application locale de préparation de propositions commerciales.
 - les erreurs de refroidissement CPU déclenchent une résolution déterministe : IAQuote teste les vrais ventirads disponibles et injecte le moins cher qui supprime les incompatibilités bloquantes ;
 - une prestation cochée mais absente devient un avertissement visible au lieu de masquer entièrement la proposition ;
 - le journal de génération conserve les erreurs de validation même lorsque le traitement se termine avec un résultat consultable ;
-- aucune migration SQLite : schéma 9, volume, identifiants et données enrichies restent inchangés.
+- le moteur de devis V0.4.9 reste inchangé ; le schéma 10 ajoute uniquement la qualification du catalogue.
 
 ## Correction V0.4.8.1 conservée
 
@@ -83,7 +95,7 @@ Le schéma 9 ajoute uniquement `generation_events_v4`. Chaque événement contie
 - données, identifiants et séquences SQLite historiques conservés ;
 - schéma V0.4 historique (`client_name`, `constraints_text`, propositions liées à la demande) et schéma compact pris en charge ;
 - aucune base SQLite incluse dans le dépôt ou l'archive ;
-- schéma 9 inchangé et initialisation idempotente ; aucune table historique n'est reconstruite.
+- schéma 10 additif et initialisation idempotente ; aucune table historique n'est reconstruite.
 
 ## Variables de génération
 
@@ -94,20 +106,24 @@ GENERATION_CANDIDATES_PER_ROLE=6
 GENERATION_MAX_CANDIDATES=60
 GENERATION_BUDGET_TOLERANCE=150  # conservée pour compatibilité, non bloquante depuis V0.4.9
 GENERATION_KNOWLEDGE_CHARS=120
+ENRICHMENT_DELAY_SECONDS=30
+ENRICHMENT_BATCH_SIZE=0
+ENRICHMENT_URL_TEMPLATE=https://catalogue.example/api/products/{code}
+ENRICHMENT_ALLOWED_HOSTS=catalogue.example
 ```
 
-Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre de candidats ou la longueur des notes augmente directement le contexte envoyé à Qwen3.
+Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre de candidats ou la longueur des notes augmente directement le contexte envoyé à Qwen3. Sans modèle d'URL et hôte autorisé, l'enrichissement externe reste volontairement bloqué ; la qualification locale reste disponible.
 
 ## Déploiement
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.10`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.11`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.10"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.11"}`.
 
 ## Développement
 

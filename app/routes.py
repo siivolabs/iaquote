@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import sqlite3
 import threading
 import uuid
 
-from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 
 from .db import connect, health, utcnow
 from .diagnostics.runner import baseline_summary, category_cards, run_diagnostics
 from .services.catalog import effective_technical
+from .services.enrichment import EnrichmentConfigurationError, create_job as create_enrichment_job, run_job as run_enrichment_job
 from .services.products import insert_compatible as _insert_product_compatible
 from .services.products import update_compatible as _update_product_compatible
+from .services.qualification import persist_qualification, qualification_stats, qualify_catalog
 from .services.proposals import (
     OllamaError,
     create_quote,
@@ -70,19 +74,9 @@ def _service_options(payload) -> dict | None:
 
 @bp.get("/")
 def dashboard():
-    con = _db()
-    try:
-        stats = {
-            "products": con.execute("SELECT COUNT(*) FROM products WHERE active=1").fetchone()[0],
-            "available": con.execute("SELECT COUNT(*) FROM products WHERE active=1 AND (stock_shop>0 OR stock_central>0 OR article_type IN ('service','software','pack'))").fetchone()[0],
-            "quotes": con.execute("SELECT COUNT(*) FROM quote_requests_v4").fetchone()[0],
-            "proposals": con.execute("SELECT COUNT(*) FROM proposals_v4").fetchone()[0],
-        }
-        recent = _history_rows(con, 8)
-        failures = con.execute("SELECT * FROM generation_runs_v4 WHERE status='failed' ORDER BY created_at DESC LIMIT 5").fetchall()
-        return render_template("dashboard.html", stats=stats, recent=recent, failures=failures)
-    finally:
-        con.close()
+    # The daily workflow starts with a quote. The historical endpoint remains a
+    # redirect so bookmarks keep working without retaining a redundant screen.
+    return redirect(url_for("main.quote_new"))
 
 
 @bp.get("/api/health")
@@ -134,6 +128,83 @@ def api_diagnostics():
     return jsonify(result), 200 if result["ok"] else 500
 
 
+@bp.get("/admin/diagnostics/export")
+def diagnostics_export():
+    format_ = str(request.args.get("format") or "json").lower()
+    category = str(request.args.get("category") or "").strip()
+    if format_ not in {"json", "csv"}:
+        abort(400)
+    try:
+        result = run_diagnostics(category or None, version=current_app.config["VERSION"])
+    except (ValueError, RuntimeError) as exc:
+        return jsonify(error=str(exc)), 409
+    filename = f"iaquote-diagnostics-{current_app.config['VERSION']}.{format_}"
+    if format_ == "json":
+        body = json.dumps(result, ensure_ascii=False, indent=2)
+        return Response(body, mimetype="application/json", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["version", "categorie", "id", "statut", "attendu", "composant", "detail", "duree_ms"])
+    for group in result["categories"]:
+        for test in group["tests"]:
+            writer.writerow([
+                result["version"], group["category"], test["id"], test["status"],
+                test["expected"], test["component"], test.get("detail") or "", test["duration_ms"],
+            ])
+    return Response("\ufeff" + output.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@bp.route("/admin/qualification", methods=["GET", "POST"])
+def qualification():
+    con = _db()
+    try:
+        if request.method == "POST":
+            result = qualify_catalog(con, only_unqualified=_checkbox(request.form.get("only_unqualified")))
+            con.commit()
+            flash(
+                f"Qualification terminée : {result['qualified']} qualifiés, "
+                f"{result['needs_review']} à contrôler, {result['insufficient']} insuffisants.",
+                "success",
+            )
+            return redirect(url_for("main.qualification"))
+        stats = qualification_stats(con)
+        items = con.execute(
+            """SELECT code,designation,category,qualification_status,qualification_confidence,
+                      qualification_issues_json,qualified_at
+               FROM products WHERE active=1
+               ORDER BY CASE COALESCE(qualification_status,'unqualified')
+                   WHEN 'error' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'insufficient' THEN 2
+                   WHEN 'unqualified' THEN 3 ELSE 4 END,designation LIMIT 300"""
+        ).fetchall()
+        rows = []
+        for item in items:
+            data = dict(item)
+            try:
+                data["issues"] = json.loads(data.pop("qualification_issues_json") or "[]")
+            except ValueError:
+                data["issues"] = []
+            rows.append(data)
+        last_run = con.execute("SELECT * FROM qualification_runs ORDER BY id DESC LIMIT 1").fetchone()
+        return render_template("qualification.html", stats=stats, items=rows, last_run=last_run)
+    finally:
+        con.close()
+
+
+@bp.post("/api/admin/qualification")
+def api_qualification():
+    payload = request.get_json(silent=True) or request.form
+    con = _db()
+    try:
+        result = qualify_catalog(con, only_unqualified=_checkbox(payload.get("only_unqualified")))
+        con.commit()
+        return jsonify(result)
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
 @bp.get("/catalogue")
 def catalogue():
     q = request.args.get("q", "").strip()
@@ -158,6 +229,10 @@ def _product_payload(form) -> dict:
     parsed = json.loads(technical)
     if not isinstance(parsed, dict):
         raise ValueError("Les caractéristiques techniques doivent être un objet JSON.")
+    manual_technical = form.get("manual_technical_json", "{}").strip() or "{}"
+    manual_parsed = json.loads(manual_technical)
+    if not isinstance(manual_parsed, dict):
+        raise ValueError("Les corrections manuelles doivent être un objet JSON.")
     article_type = form.get("article_type", "hardware").strip()
     if article_type not in {"hardware", "software", "service", "pack"}:
         raise ValueError("Le type d'article est invalide.")
@@ -168,6 +243,7 @@ def _product_payload(form) -> dict:
         "purchase_price_ht": float(form["purchase_price_ht"]) if form.get("purchase_price_ht") else None,
         "stock_shop": float(form.get("stock_shop") or 0), "stock_central": float(form.get("stock_central") or 0),
         "commercial_status": form.get("commercial_status", "active"), "technical_json": technical,
+        "manual_technical_json": manual_technical,
         "knowledge_text": form.get("knowledge_text", "").strip(), "image_url": form.get("image_url", "").strip(),
     }
 
@@ -187,6 +263,7 @@ def product_edit(code: str | None = None):
                     _update_product_compatible(con, code, data)
                 else:
                     _insert_product_compatible(con, data)
+                persist_qualification(con, data["code"])
                 con.commit(); flash("Article enregistré.", "success")
                 return redirect(url_for("main.catalogue"))
             except (ValueError, json.JSONDecodeError, sqlite3.Error, RuntimeError) as exc:
@@ -396,7 +473,54 @@ def enrichment():
     try:
         total = con.execute("SELECT COUNT(*) FROM products WHERE active=1").fetchone()[0]
         verified = con.execute("SELECT COUNT(*) FROM products WHERE active=1 AND external_status='verified'").fetchone()[0]
-        items = con.execute("SELECT code,designation,external_status FROM products WHERE active=1 ORDER BY updated_at DESC,designation LIMIT 150").fetchall()
-        return render_template("enrichment.html", total=total, verified=verified, items=items)
+        items = con.execute("SELECT code,designation,external_status,qualification_status FROM products WHERE active=1 ORDER BY updated_at DESC,designation LIMIT 150").fetchall()
+        job = con.execute("SELECT * FROM enrichment_jobs ORDER BY id DESC LIMIT 1").fetchone()
+        configured = bool(current_app.config.get("ENRICHMENT_URL_TEMPLATE") and current_app.config.get("ENRICHMENT_ALLOWED_HOSTS"))
+        return render_template("enrichment.html", total=total, verified=verified, items=items, job=job, configured=configured)
+    finally:
+        con.close()
+
+
+@bp.post("/enrichissement/lancer")
+def enrichment_start():
+    con = _db()
+    try:
+        running = con.execute("SELECT id FROM enrichment_jobs WHERE status IN ('queued','running') ORDER BY id DESC LIMIT 1").fetchone()
+        if running:
+            flash("Une tâche d'enrichissement est déjà en cours.", "error")
+            return redirect(url_for("main.enrichment"))
+        try:
+            job_id = create_enrichment_job(con, current_app.config)
+        except EnrichmentConfigurationError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("main.enrichment"))
+        con.commit()
+    finally:
+        con.close()
+    app = current_app._get_current_object()
+    threading.Thread(
+        target=run_enrichment_job,
+        args=(app.config["DATABASE_PATH"], dict(app.config), job_id),
+        daemon=True,
+    ).start()
+    flash("Enrichissement démarré. Le traitement reste séquentiel et s'arrête au premier refus réseau.", "success")
+    return redirect(url_for("main.enrichment"))
+
+
+@bp.get("/api/admin/enrichissements/<int:job_id>")
+def enrichment_status(job_id: int):
+    con = _db()
+    try:
+        job = con.execute("SELECT * FROM enrichment_jobs WHERE id=?", (job_id,)).fetchone()
+        if not job:
+            abort(404)
+        counts = {
+            row["status"]: row["count"]
+            for row in con.execute(
+                "SELECT status,COUNT(*) AS count FROM enrichment_job_items WHERE job_id=? GROUP BY status",
+                (job_id,),
+            )
+        }
+        return jsonify({**dict(job), "item_counts": counts})
     finally:
         con.close()

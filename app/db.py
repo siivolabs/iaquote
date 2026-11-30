@@ -70,6 +70,12 @@ CREATE TABLE IF NOT EXISTS products (
   external_status TEXT,
   technical_json TEXT NOT NULL DEFAULT '{}',
   manual_technical_json TEXT NOT NULL DEFAULT '{}',
+  normalized_technical_json TEXT NOT NULL DEFAULT '{}',
+  qualification_status TEXT NOT NULL DEFAULT 'unqualified',
+  qualification_issues_json TEXT NOT NULL DEFAULT '[]',
+  qualification_confidence REAL,
+  qualification_source_hash TEXT,
+  qualified_at TEXT,
   knowledge_text TEXT NOT NULL DEFAULT '',
   image_url TEXT,
   active INTEGER NOT NULL DEFAULT 1,
@@ -158,6 +164,17 @@ CREATE TABLE IF NOT EXISTS enrichment_job_items (
   error TEXT,
   FOREIGN KEY(job_id) REFERENCES enrichment_jobs(id)
 );
+CREATE TABLE IF NOT EXISTS qualification_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  status TEXT NOT NULL,
+  total_items INTEGER NOT NULL DEFAULT 0,
+  qualified_items INTEGER NOT NULL DEFAULT 0,
+  review_items INTEGER NOT NULL DEFAULT 0,
+  insufficient_items INTEGER NOT NULL DEFAULT 0,
+  error_items INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS generation_runs_v4 (
   id TEXT PRIMARY KEY,
   quote_id INTEGER,
@@ -205,6 +222,9 @@ def init_database(path: str) -> None:
             "stock_central REAL NOT NULL DEFAULT 0", "sales_28d REAL NOT NULL DEFAULT 0",
             "commercial_status TEXT NOT NULL DEFAULT 'active'", "external_status TEXT",
             "technical_json TEXT NOT NULL DEFAULT '{}'", "manual_technical_json TEXT NOT NULL DEFAULT '{}'",
+            "normalized_technical_json TEXT NOT NULL DEFAULT '{}'", "qualification_status TEXT NOT NULL DEFAULT 'unqualified'",
+            "qualification_issues_json TEXT NOT NULL DEFAULT '[]'", "qualification_confidence REAL",
+            "qualification_source_hash TEXT", "qualified_at TEXT",
             "knowledge_text TEXT NOT NULL DEFAULT ''", "image_url TEXT", "active INTEGER NOT NULL DEFAULT 1",
             "type_manually_set INTEGER NOT NULL DEFAULT 0", "created_at TEXT", "updated_at TEXT",
         ]
@@ -218,12 +238,14 @@ def init_database(path: str) -> None:
         ):
             _add_column(con, "generation_runs_v4", definition)
         con.execute("CREATE INDEX IF NOT EXISTS idx_products_active ON products(active,commercial_status)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_products_qualification ON products(active,qualification_status)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_proposals_quote ON proposals_v4(quote_id)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_generation_created ON generation_runs_v4(created_at)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_generation_events_run ON generation_events_v4(run_id,id)")
         con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(8,?)", (utcnow(),))
         con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(9,?)", (utcnow(),))
-        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version','9')")
+        con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(10,?)", (utcnow(),))
+        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version','10')")
 
 
 def health(path: str) -> str:

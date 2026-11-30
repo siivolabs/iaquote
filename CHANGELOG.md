@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 0.4.11 — Qualification traçable et ergonomie d'administration
+
+- Correction des 11 défauts figés par le référentiel v0.4.10 : classification des refroidissements, sockets AM4/LGA1700, dimensions, puissance, capacités et priorité des corrections manuelles.
+- Ajout d'une qualification persistée du catalogue : le JSON enrichi reste intact et une vue canonique séparée est enregistrée avec état, confiance, anomalies, empreinte de source et date.
+- Migration additive vers le schéma 10 : six colonnes de qualification sur `products` et table d'historique `qualification_runs`, sans reconstruction ni changement d'identifiant.
+- Nouvel écran **Administration → Qualification du catalogue** pour traiter l'existant et contrôler les cas ambigus ou insuffisants.
+- Les modifications manuelles et les futurs enrichissements déclenchent le même moteur de qualification ; une donnée contradictoire est signalée au lieu d'être inventée.
+- Restauration du bouton d'enrichissement avec traitement séquentiel, hôtes explicitement autorisés, JSON uniquement et suspension immédiate sur HTTP 403/429 ou indisponibilité réseau.
+- Nouveau devis et Catalogue restent dans la navigation principale ; Enrichissement, Historique, Diagnostics et Qualification sont regroupés sous Administration. La racine ouvre directement le nouveau devis.
+- Export des diagnostics au format JSON ou CSV depuis le même référentiel isolé.
+- Thème, moteur de devis, prestations, volume SQLite, identité Docker et données historiques préservés.
+- Version, santé, paquet Python et tag de publication mis à jour vers `0.4.11`.
+
 ## 0.4.10 — Référentiel de tests et centre de diagnostics
 
 - Ajout de 39 diagnostics déterministes répartis en cinq catégories : classification, normalisation, compatibilités, contraintes commerciales et prestations.

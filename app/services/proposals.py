@@ -39,7 +39,7 @@ CATEGORY_ROLE_TOKENS = [
     ("os_license", ("licence windows", "license windows", "licence os", "windows licence")),
     ("assembly", ("montage pc", "assemblage pc", "montage complet", "assemblage complet", "montage", "assemblage")),
     ("case_fan", ("ventilateur boitier", "ventilateur de boitier", "case fan", "chassis fan")),
-    ("cooler", ("ventirad", "watercooling", "refroidissement", "cpu cooler", "cooler", " aio ")),
+    ("cooler", ("ventirad", "ventilateur processeur", "ventilateur cpu", "watercooling", "refroidissement", "cpu cooler", "cooler", " aio ")),
     ("motherboard", ("carte mere", "motherboard", "mainboard")),
     ("gpu", ("carte graphique", "graphics card", " gpu ")),
     ("cpu", ("processeur", "processor", " cpu ")),
@@ -66,7 +66,7 @@ DESIGNATION_ROLE_TOKENS = [
     ("psu", ("alimentation", "power supply", " psu ", "bloc alim")),
     ("case_fan", ("ventilateur boitier", "ventilateur de boitier", "case fan", "chassis fan")),
     ("case", ("boitier", "chassis", "tour pc")),
-    ("cooler", ("ventirad", "watercooling", "refroidissement", "cpu cooler", "cooler", " aio ")),
+    ("cooler", ("ventirad", "ventilateur processeur", "ventilateur cpu", "watercooling", "refroidissement", "cpu cooler", "cooler", " aio ")),
     ("os", ("systeme exploitation",)),
 ]
 
