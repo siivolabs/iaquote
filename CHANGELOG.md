@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.4.8.1 — Références de prestations déterministes
+
+- Les cases Montage PC, Mise à jour BIOS et Installation système préfèrent désormais explicitement les références catalogue `106002`, `S1960012` et `C03E0001`.
+- La référence `S1960012` est reconnue comme `bios_update` même avec la désignation réelle « Mise à jour du BIOS / UEFI ».
+- La détection historique par catégorie et désignation reste disponible en repli afin de préserver les catalogues existants.
+- Le budget réservé, la présélection et l'injection finale utilisent tous la même référence préférée ; Qwen3 ne choisit toujours aucune prestation.
+- Schéma SQLite 9, volume Docker, identifiants, catalogue et données enrichies inchangés.
+- Version, santé, package Python et tag Docker mis à jour vers `0.4.8.1`.
+
 ## 0.4.8 — Prestations explicites et normalisation technique
 
 - Quatre cases indépendantes pilotent montage, mise à jour BIOS, installation Windows et licence Windows ; la licence est décochée par défaut.

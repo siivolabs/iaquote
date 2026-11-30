@@ -27,6 +27,28 @@ def _insert_service(con, code, designation, category, price, article_type="servi
     )
 
 
+def test_v0481_known_service_codes_have_deterministic_roles():
+    assert _role({"code": "106002", "designation": "Libellé libre", "category": "Prestation de service"}) == "assembly"
+    assert _role({"code": "S1960012", "designation": "Mise à jour du BIOS / UEFI", "category": "Prestation de service"}) == "bios_update"
+    assert _role({"code": "C03E0001", "designation": "Installation système", "category": "Prestation de service"}) == "os_install"
+
+
+def test_v0481_checkbox_candidates_prefer_known_catalogue_references(app):
+    con = connect(app.config["DATABASE_PATH"])
+    _insert_service(con, "106002", "Montage PC sans système", "Prestation de service", 79)
+    _insert_service(con, "S1960012", "Mise à jour du BIOS / UEFI", "Prestation de service", 39)
+    _insert_service(con, "C03E0001", "Installation système", "Prestation de service", 49)
+    con.commit()
+
+    options = {"assembly": True, "bios_update": True, "os_install": True, "os_license": False}
+    candidates = _candidate_rows(con, "PC gaming monté", 1200, "AMD", 6, 60, "main", options)
+    codes = {row["code"] for row in candidates}
+
+    assert {"106002", "S1960012", "C03E0001"} <= codes
+    assert "BUILD" not in codes
+    con.close()
+
+
 def test_real_enriched_labels_are_normalized_without_rewriting_source():
     cpu = {
         "designation": "AMD Ryzen 5 5500",

@@ -80,6 +80,15 @@ ROLE_BUDGET_SHARES = {
 
 SERVICE_ROLES = {"assembly", "bios_update", "os_install", "os_license"}
 SERVICE_OPTION_ROLES = ("assembly", "bios_update", "os_install", "os_license")
+# Production catalogue references selected by the seller-facing checkboxes.
+# Keep designation-based detection as a compatibility fallback for other
+# catalogues, but always prefer these known references when they are present.
+SERVICE_CODE_BY_ROLE = {
+    "assembly": "106002",
+    "bios_update": "S1960012",
+    "os_install": "C03E0001",
+}
+SERVICE_ROLE_BY_CODE = {code: role for role, code in SERVICE_CODE_BY_ROLE.items()}
 SERVICE_MARKER_RE = re.compile(r"\s*\[\[IAQUOTE_SERVICES:([a-z_,]*)\]\]\s*", re.I)
 
 
@@ -157,6 +166,9 @@ def _role(row: dict) -> str:
     correction, commercial category, designation, then technical inference as
     a last resort only.
     """
+    code = str(row.get("code") or row.get("product_code") or "").strip().upper()
+    if code in SERVICE_ROLE_BY_CODE:
+        return SERVICE_ROLE_BY_CODE[code]
     manual = _manual_primary_role(row)
     if manual:
         return manual
@@ -341,10 +353,29 @@ def _service_reservation(candidates: list[dict], profile: dict) -> tuple[float, 
     """Reserve the cheapest available required service before hardware scoring."""
     detail: dict[str, float] = {}
     for role in profile.get("required_services", []):
-        prices = [_price(row) for row in candidates if _role(row) == role]
-        if prices:
-            detail[role] = min(prices)
+        chosen = _preferred_service(candidates, role)
+        if chosen:
+            detail[role] = _price(chosen)
     return round(sum(detail.values()), 2), detail
+
+
+def _preferred_service(rows: list[dict], role: str) -> dict | None:
+    """Return the configured catalogue reference, with legacy matching fallback."""
+    matches = [row for row in rows if _role(row) == role]
+    if not matches:
+        return None
+    preferred_code = SERVICE_CODE_BY_ROLE.get(role)
+    if preferred_code:
+        preferred = next(
+            (
+                row for row in matches
+                if str(row.get("code") or row.get("product_code") or "").strip().upper() == preferred_code
+            ),
+            None,
+        )
+        if preferred:
+            return preferred
+    return min(matches, key=lambda row: (_price(row), str(row.get("code") or row.get("product_code") or "")))
 
 
 def _diverse_shortlist(ranked: list[tuple[float, dict]], role: str, budget: float | None, limit: int) -> list[dict]:
@@ -392,7 +423,7 @@ def _candidate_rows(con, needs: str = "", budget: float | None = None, constrain
         ranked = grouped.get(role, [])
         if role in SERVICE_ROLES:
             if ranked:
-                row = min((row for _, row in ranked), key=lambda item: (_price(item), item["code"]))
+                row = _preferred_service([row for _, row in ranked], role)
                 if row["code"] not in seen:
                     selected.append(row); seen.add(row["code"])
             continue
@@ -672,10 +703,9 @@ def _apply_required_services(selection: dict, candidates: list[dict], profile: d
     ]
     selected_services = []
     for role in profile.get("required_services", []):
-        matches = [row for row in candidates if _role(row) == role]
-        if not matches:
+        chosen = _preferred_service(candidates, role)
+        if not chosen:
             raise ValueError(f"Prestation cochée indisponible dans le catalogue : {role}")
-        chosen = min(matches, key=lambda row: (_price(row), row["code"]))
         selected_services.append({"code": chosen["code"], "quantity": 1.0})
     return {**selection, "lines": [*hardware_lines, *selected_services]}
 

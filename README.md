@@ -1,8 +1,17 @@
-# IAQuote 0.4.8
+# IAQuote 0.4.8.1
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.8 fiabilise l'écriture dans les catalogues SQLite historiques et rend déterministes les contrôles techniques, l'intégration des prestations et l'arbitrage du budget gaming. Toutes les protections et fonctions de la V0.4.7 sont conservées.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.8.1 corrige la correspondance entre les cases de prestations et les références réelles du catalogue, tout en conservant toutes les protections et fonctions de la V0.4.8.
 
-## Nouveautés V0.4.8
+## Correction V0.4.8.1
+
+- **Montage PC** préfère explicitement la référence `106002` ;
+- **Mise à jour BIOS** préfère explicitement la référence `S1960012` ;
+- **Installation Windows** préfère explicitement la référence `C03E0001` ;
+- la désignation réelle « Mise à jour du BIOS / UEFI » est reconnue sans dépendre d'une formulation exacte ;
+- la reconnaissance historique par catégorie et désignation reste disponible en repli pour les autres catalogues ;
+- le budget réservé et la ligne injectée dans le devis utilisent la même référence.
+
+## Fonctionnalités V0.4.8 conservées
 
 - quatre cases explicites pilotent **Montage PC**, **Mise à jour BIOS**, **Installation Windows** et **Licence Windows** ; elles sont indépendantes et la licence reste décochée par défaut ;
 - les prestations cochées sont ajoutées par IAQuote, jamais choisies ou supprimées par Qwen3 ; une prestation cochée absente du catalogue interrompt la génération avec un message explicite ;
@@ -72,12 +81,12 @@ Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre d
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.8`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.8.1`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.8"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.8.1"}`.
 
 ## Développement
 
