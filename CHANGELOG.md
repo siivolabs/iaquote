@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.4.11.1 — Politique de refroidissement simplifiée
+
+- Suppression de l'avertissement systématique lorsque la capacité thermique d'un ventirad n'est pas publiée.
+- Maintien du contrôle bloquant lorsqu'une capacité ou recommandation constructeur explicite est insuffisante.
+- Socket et encombrement conservés comme contrôles mécaniques prioritaires.
+- Arbitrage Qwen3 explicité selon le processeur, l'usage, le silence et le budget, sans invention de puissance thermique.
+- Réparation déterministe : préférence aux compatibilités physiques documentées avant le prix.
+- Ajout du diagnostic `COMP-010` et de tests de non-régression ciblés.
+- Schéma SQLite 10, volume, identifiants, catalogue et enrichissements inchangés.
+
 ## 0.4.11 — Qualification traçable et ergonomie d'administration
 
 - Correction des 11 défauts figés par le référentiel v0.4.10 : classification des refroidissements, sockets AM4/LGA1700, dimensions, puissance, capacités et priorité des corrections manuelles.

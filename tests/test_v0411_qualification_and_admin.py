@@ -11,8 +11,8 @@ from app.services.qualification import persist_qualification, qualify_catalog
 
 
 def test_v0411_fixes_all_v049_known_defects():
-    result = run_diagnostics(version="0.4.11")
-    assert result["total"] == 39
+    result = run_diagnostics(version="0.4.11.1")
+    assert result["total"] == 40
     assert result["counts"]["fixed"] == 11
     assert result["counts"]["known_defect"] == 0
     assert result["counts"]["failed"] == 0

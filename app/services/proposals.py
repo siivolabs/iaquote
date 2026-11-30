@@ -22,7 +22,7 @@ from ..db import utcnow
 
 
 SYSTEM_PROMPT = """Tu es le moteur d'arbitrage commercial d'IAQuote. Le calcul a déjà éliminé les articles indisponibles et présélectionné des choix réalistes. Tu choisis EXCLUSIVEMENT des codes du catalogue compact fourni.
-Travaille par élimination : couvre d'abord les fonctions indispensables, respecte les contraintes, vérifie la cohérence de la plateforme, puis utilise le budget là où le gain est perceptible pour les usages du client. Pour un PC gaming neuf, un Ryzen 3/Core 3 n'est pas commercialement défendable : sélectionne au minimum un Ryzen 5/Core 5 et une carte mère de gamme cohérente. Choisis un SSD NVMe par défaut, sauf exception explicitement demandée. Dimensionne l'alimentation avec la consommation CPU/GPU, une réserve pour les pics, la recommandation fabricant, la connectique et la qualité ; ne surdimensionne pas sans bénéfice précis. Une variante doit modifier réellement la configuration source et respecter la marque ou le refroidissement demandé. Pour un PC, sélectionne une configuration fonctionnelle et équilibrée. Ne choisis ni écran ni périphérique sauf demande explicite. Le budget est une cible commerciale, jamais un motif pour rendre une configuration techniquement incomplète : s'il est irréaliste, propose la configuration complète et cohérente la moins chère que permet le catalogue, puis explique précisément l'écart. Un stock boutique positif signifie disponible immédiatement ; un stock central positif signifie commandable. Un pack remplace ses éléments inclus : ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes adaptés au client) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
+Travaille par élimination : couvre d'abord les fonctions indispensables, respecte les contraintes, vérifie la cohérence de la plateforme, puis utilise le budget là où le gain est perceptible pour les usages du client. Pour un PC gaming neuf, un Ryzen 3/Core 3 n'est pas commercialement défendable : sélectionne au minimum un Ryzen 5/Core 5 et une carte mère de gamme cohérente. Choisis un SSD NVMe par défaut, sauf exception explicitement demandée. Pour le refroidissement CPU, vérifie d'abord le socket et l'encombrement. Utilise une capacité thermique ou une recommandation constructeur uniquement lorsqu'elle est explicitement fournie ; son absence n'est pas une incompatibilité. Lorsque cette donnée manque, arbitre entre les refroidisseurs physiquement compatibles selon le processeur, l'usage, le silence recherché et le budget, sans inventer de puissance de dissipation. Dimensionne l'alimentation avec la consommation CPU/GPU, une réserve pour les pics, la recommandation fabricant, la connectique et la qualité ; ne surdimensionne pas sans bénéfice précis. Une variante doit modifier réellement la configuration source et respecter la marque ou le refroidissement demandé. Pour un PC, sélectionne une configuration fonctionnelle et équilibrée. Ne choisis ni écran ni périphérique sauf demande explicite. Le budget est une cible commerciale, jamais un motif pour rendre une configuration techniquement incomplète : s'il est irréaliste, propose la configuration complète et cohérente la moins chère que permet le catalogue, puis explique précisément l'écart. Un stock boutique positif signifie disponible immédiatement ; un stock central positif signifie commandable. Un pack remplace ses éléments inclus : ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes adaptés au client) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
 
 
 VALID_ROLES = {
@@ -125,7 +125,7 @@ ESSENTIAL_TECH_TERMS = {
     "gpu": ("vram", "memory", "memoire", "length", "longueur", "power", "puissance", "psu", "tdp", "resolution"),
     "psu": ("watt", "power", "puissance", "efficiency", "rendement", "connector", "connecteur", "modular"),
     "case": ("gpu", "length", "longueur", "format", "radiator", "radiateur", "fan", "ventilateur"),
-    "cooler": ("socket", "tdp", "radiator", "radiateur", "height", "hauteur", "noise", "bruit"),
+    "cooler": ("socket", "tdp", "radiator", "radiateur", "height", "hauteur", "noise", "bruit", "silence", "recommendation", "processeur"),
 }
 
 
@@ -636,6 +636,8 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
             "gaming neuf : Ryzen 5/Core 5 minimum et carte mere de gamme coherente",
             "tour de bureau : RAM DIMM uniquement ; ne jamais confondre SO-DIMM et DIMM",
             "un ventilateur de boitier ne remplace jamais un refroidissement CPU",
+            "refroidissement CPU : verifier d'abord le socket et l'encombrement",
+            "capacite thermique : appliquer une recommandation constructeur explicite ; sinon arbitrer selon processeur, usage, silence et budget sans inventer de puissance",
             "SSD NVMe par defaut sauf exception explicite",
             "alimentation ajustee a la consommation et aux pics, sans surdimensionnement injustifie",
             "boitier choisi selon l'usage : economique et fonctionnel en bureautique, ventilation et finition valorisantes en gaming",
@@ -978,9 +980,9 @@ def _repair_cpu_cooling(selection: dict, chosen: list[dict], candidates: list[di
     """Resolve a CPU-cooling error from catalogue evidence before asking Qwen again.
 
     Cooling is a bounded replacement problem: remove the current CPU cooler, try
-    each available real cooler, and retain the cheapest option that eliminates
-    all blocking cooling errors. Unknown socket or capacity remains a visible
-    warning rather than causing the whole quote to disappear.
+    each available real cooler, and prefer the option with the best documented
+    physical compatibility before price. Unknown socket or dimensions remain
+    visible warnings; an unpublished thermal wattage is neutral.
     """
     current_errors = [
         issue for issue in compatibility
@@ -1008,7 +1010,7 @@ def _repair_cpu_cooling(selection: dict, chosen: list[dict], candidates: list[di
             if issue.get("severity") == "warning" and issue.get("rule") in COOLING_ERROR_RULES
         )
         ranked.append((blocking, _price(row), warnings, row))
-    blocking, _, _, replacement = min(ranked, key=lambda item: (item[0], item[1], item[2]))
+    blocking, _, _, replacement = min(ranked, key=lambda item: (item[0], item[2], item[1]))
     if blocking:
         return None
     by_code = {row["code"]: row for row in candidates}

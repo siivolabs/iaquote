@@ -96,3 +96,14 @@ class CompatibilityDiagnostics(unittest.TestCase):
             item("case", "CS-110", {"max_cpu_cooler_height_mm": 138}),
         ]
         self.assertIn("cooler_height", rules(validate(lines), "warning"))
+
+    @diagnostic("COMP-010", "Capacité thermique non publiée sans alerte systématique", "app.services.compatibility.check")
+    def test_unknown_cpu_cooler_capacity_is_neutral(self):
+        lines = [
+            item("cpu", "AMD Ryzen 5 5500", {"socket": "AM4", "tdp_w": 65, "cooler_included": False}),
+            item("cooler", "Arctic Freezer 36-S", {"supported_sockets": ["AM4"], "cooler_height_mm": 159}),
+            item("case", "Boîtier compatible", {"max_cpu_cooler_height_mm": 165}),
+        ]
+        issues = validate(lines)
+        self.assertNotIn("cooler_capacity", rules(issues))
+        self.assertFalse(rules(issues, "error"))

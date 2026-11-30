@@ -1,8 +1,17 @@
-# IAQuote 0.4.11
+# IAQuote 0.4.11.1
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.11 transforme les enrichissements hétérogènes en données canoniques traçables, corrige les défauts reproduits par la v0.4.10 et simplifie l'accès aux fonctions quotidiennes.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.11.1 conserve la qualification traçable de la v0.4.11 et simplifie la politique de refroidissement CPU lorsque les fabricants ne publient pas de capacité thermique comparable.
 
-## Nouveautés V0.4.11
+## Correction V0.4.11.1
+
+- le moteur ne signale plus systématiquement une capacité thermique inconnue lorsque le ventirad ne publie aucun indice comparable ;
+- une capacité ou recommandation constructeur explicite reste contrôlée et peut toujours produire une incompatibilité bloquante ;
+- le socket et l'encombrement restent les contrôles mécaniques prioritaires ;
+- Qwen3 arbitre ensuite selon le processeur, l'usage, le silence recherché et le budget, sans inventer de puissance de dissipation ;
+- la réparation déterministe préfère un refroidisseur dont la compatibilité physique est documentée avant de comparer les prix ;
+- le référentiel contient désormais 40 diagnostics déterministes, dont un contrôle dédié à cette politique.
+
+## Nouveautés V0.4.11 conservées
 
 - les 11 défauts historiques du référentiel v0.4.9 passent à l'état **corrigé** ;
 - le catalogue conserve séparément le JSON enrichi original, les corrections manuelles prioritaires et le JSON normalisé ;
@@ -16,7 +25,7 @@ IAQuote est une application locale de préparation de propositions commerciales.
 
 ## Référentiel de diagnostics conservé de V0.4.10
 
-- 39 diagnostics déterministes couvrent la classification, la normalisation, les compatibilités, les contraintes commerciales et les prestations ;
+- 40 diagnostics déterministes couvrent la classification, la normalisation, les compatibilités, les contraintes commerciales et les prestations ;
 - l'écran **Diagnostics** permet de lancer toute la suite ou une seule catégorie, puis d'afficher les résultats et erreurs détaillés avec la version testée ;
 - la ligne de commande `python -m app.diagnostics --pretty` exécute le même référentiel ;
 - chaque catégorie s'exécute dans un processus enfant limité à une suite prédéfinie ; SQLite et le réseau sont interdits pendant le test, donc aucune écriture de production et aucun appel Ollama ne sont possibles ;
@@ -30,7 +39,7 @@ IAQuote est une application locale de préparation de propositions commerciales.
 - lorsque le budget demandé est irréaliste, Qwen3 doit préserver la complétude et la qualité technique minimale, puis proposer la configuration cohérente la moins chère du catalogue ;
 - après les tentatives de correction, le dernier résultat exploitable est enregistré et ouvert même s'il reste invalide ; toutes les erreurs non résolues sont conservées sur la fiche vendeur ;
 - une proposition principale en erreur reste sélectionnée dans l'historique afin que le vendeur puisse l'examiner, la comparer et lancer une variante ;
-- les erreurs de refroidissement CPU déclenchent une résolution déterministe : IAQuote teste les vrais ventirads disponibles et injecte le moins cher qui supprime les incompatibilités bloquantes ;
+- les erreurs de refroidissement CPU déclenchent une résolution déterministe : IAQuote teste les vrais ventirads disponibles, privilégie la compatibilité physique documentée, puis le prix ;
 - une prestation cochée mais absente devient un avertissement visible au lieu de masquer entièrement la proposition ;
 - le journal de génération conserve les erreurs de validation même lorsque le traitement se termine avec un résultat consultable ;
 - le moteur de devis V0.4.9 reste inchangé ; le schéma 10 ajoute uniquement la qualification du catalogue.
@@ -118,12 +127,12 @@ Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre d
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.11`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.11.1`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.11"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.11.1"}`.
 
 ## Développement
 

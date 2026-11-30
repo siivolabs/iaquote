@@ -319,8 +319,10 @@ def check(lines: list[dict], role_getter) -> list[dict]:
         cooler_capacity = cooler_normalized.get("cooling_capacity_w") or _power_value(cooler, "cooling_capacity_w", "max_tdp_w", "tdp_support", "tdp_max")
         if cpu_tdp and cooler_capacity and cooler_capacity < cpu_tdp:
             issues.append({"severity": "error", "rule": "cooler_capacity", "message": f"Refroidissement CPU insuffisant ({cooler_capacity:g} W < {cpu_tdp:g} W)."})
-        elif cpu_tdp and not cooler_capacity:
-            issues.append({"severity": "warning", "rule": "cooler_capacity", "message": "Capacité thermique du refroidissement inconnue : vérification requise."})
+        # Most cooler product sheets do not publish a comparable thermal
+        # capacity.  Missing wattage is therefore not evidence of a defect and
+        # must not create a systematic warning.  When both values are explicit,
+        # the catalogue evidence remains authoritative and is checked above.
         if case:
             cooler_height = cooler_normalized.get("cooler_height_mm") or _power_value(cooler, "height_mm", "cooler_height_mm", "hauteur_mm")
             case_height = normalized_technical(case).get("max_cpu_cooler_height_mm") or _power_value(case, "max_cpu_cooler_height_mm", "cooler_clearance_mm", "hauteur_ventirad_max_mm")
