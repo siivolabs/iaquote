@@ -22,7 +22,7 @@ from ..db import utcnow
 
 
 SYSTEM_PROMPT = """Tu es le moteur d'arbitrage commercial d'IAQuote. Le calcul a déjà éliminé les articles indisponibles et présélectionné des choix réalistes. Tu choisis EXCLUSIVEMENT des codes du catalogue compact fourni.
-Travaille par élimination : couvre d'abord les fonctions indispensables, respecte les contraintes, vérifie la cohérence de la plateforme, puis utilise le budget là où le gain est perceptible pour les usages du client. Pour un PC gaming neuf, un Ryzen 3/Core 3 n'est pas commercialement défendable : sélectionne au minimum un Ryzen 5/Core 5 et une carte mère de gamme cohérente. Choisis un SSD NVMe par défaut, sauf exception explicitement demandée. Dimensionne l'alimentation avec la consommation CPU/GPU, une réserve pour les pics, la recommandation fabricant, la connectique et la qualité ; ne surdimensionne pas sans bénéfice précis. Une variante doit modifier réellement la configuration source et respecter la marque ou le refroidissement demandé. Pour un PC, sélectionne une configuration fonctionnelle et équilibrée. Ne choisis ni écran ni périphérique sauf demande explicite. Privilégie le budget cible ; le plafond commercial ne peut être utilisé que si le bénéfice client est précis et explicitement justifié dans un argument. Un stock boutique positif signifie disponible immédiatement ; un stock central positif signifie commandable. Un pack remplace ses éléments inclus : ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes adaptés au client) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
+Travaille par élimination : couvre d'abord les fonctions indispensables, respecte les contraintes, vérifie la cohérence de la plateforme, puis utilise le budget là où le gain est perceptible pour les usages du client. Pour un PC gaming neuf, un Ryzen 3/Core 3 n'est pas commercialement défendable : sélectionne au minimum un Ryzen 5/Core 5 et une carte mère de gamme cohérente. Choisis un SSD NVMe par défaut, sauf exception explicitement demandée. Dimensionne l'alimentation avec la consommation CPU/GPU, une réserve pour les pics, la recommandation fabricant, la connectique et la qualité ; ne surdimensionne pas sans bénéfice précis. Une variante doit modifier réellement la configuration source et respecter la marque ou le refroidissement demandé. Pour un PC, sélectionne une configuration fonctionnelle et équilibrée. Ne choisis ni écran ni périphérique sauf demande explicite. Le budget est une cible commerciale, jamais un motif pour rendre une configuration techniquement incomplète : s'il est irréaliste, propose la configuration complète et cohérente la moins chère que permet le catalogue, puis explique précisément l'écart. Un stock boutique positif signifie disponible immédiatement ; un stock central positif signifie commandable. Un pack remplace ses éléments inclus : ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes adaptés au client) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
 
 
 VALID_ROLES = {
@@ -622,7 +622,8 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
         "contraintes": constraints,
         "variante_demandee": variant,
         "budget_cible_ttc": budget,
-        "plafond_commercial_ttc": _budget_ceiling(budget, budget_tolerance),
+        "plafond_commercial_ttc": None,
+        "budget_est_un_objectif_non_bloquant": True,
         "fonctions_indispensables": profile["required_roles"],
         "prestations_indispensables": profile["required_services"],
         "prestations_gerees_par_iaquote": "Ne pas sélectionner de prestation : IAQuote ajoute exactement les cases cochées par le vendeur.",
@@ -642,6 +643,7 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
             "variante differente de la proposition source et conforme au changement demande",
             "reserver les prestations indispensables avant de repartir le budget materiel",
             "comparer le cout de plateforme CPU + carte mere + RAM + refroidissement avant de sacrifier le GPU",
+            "si le budget est irrealiste, conserver la qualite technique minimale et proposer la configuration complete la moins chere",
         ],
         "reperes_budget_par_fonction": {
             role: round(float(hardware_budget) * ROLE_BUDGET_SHARES[role], 2)
@@ -655,7 +657,7 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
             "couvrir les fonctions indispensables",
             "respecter marque, compatibilite, stock et securite",
             "arbitrer le budget selon le gain reel pour les usages",
-            "preferer le budget cible ; justifier tout depassement dans un argument",
+            "viser le budget cible sans sacrifier la completude ni la qualite technique ; expliquer tout ecart",
         ],
         "demande": request,
         "catalogue_compact": [_compact(r, knowledge_limit) for r in candidates if _role(r) not in SERVICE_ROLES],
@@ -704,9 +706,8 @@ def _apply_required_services(selection: dict, candidates: list[dict], profile: d
     selected_services = []
     for role in profile.get("required_services", []):
         chosen = _preferred_service(candidates, role)
-        if not chosen:
-            raise ValueError(f"Prestation cochée indisponible dans le catalogue : {role}")
-        selected_services.append({"code": chosen["code"], "quantity": 1.0})
+        if chosen:
+            selected_services.append({"code": chosen["code"], "quantity": 1.0})
     return {**selection, "lines": [*hardware_lines, *selected_services]}
 
 
@@ -922,16 +923,17 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
             )
     if budget is not None:
         target = float(budget)
-        ceiling = float(_budget_ceiling(budget, budget_tolerance))
-        if finance["total_ttc"] > ceiling + 0.01:
-            errors.append(f"Plafond commercial dépassé : {finance['total_ttc']:.2f} € TTC pour {ceiling:.2f} € maximum")
-        elif finance["total_ttc"] > target + 0.01:
-            commercial_text = normalize_key(" ".join(selection.get("arguments") or []))
-            if not any(token in commercial_text for token in ("budget", "depasse", "supplement", "investissement", "euro", "€")):
-                errors.append(
-                    f"Dépassement de {finance['total_ttc'] - target:.2f} € non justifié : "
-                    "un argument doit expliquer le bénéfice client précis."
-                )
+        if finance["total_ttc"] > target + 0.01:
+            difference = finance["total_ttc"] - target
+            comparison_warnings.append({
+                "severity": "warning",
+                "rule": "budget_target_exceeded",
+                "message": (
+                    f"Budget cible dépassé de {difference:.2f} € : total de {finance['total_ttc']:.2f} € TTC "
+                    f"pour une cible de {target:.2f} €. La proposition est conservée pour arbitrage vendeur ; "
+                    "la cohérence technique prime sur un plafond irréaliste."
+                ),
+            })
     compatibility = check_compatibility(chosen, _role)
     compatibility.extend(comparison_warnings)
     errors.extend(issue["message"] for issue in compatibility if issue["severity"] == "error")
@@ -967,6 +969,72 @@ def _number_from_row(row: dict, *names) -> float | None:
     return None
 
 
+COOLING_ERROR_RULES = {
+    "cpu_cooling_kind", "cooler_socket", "cooler_capacity", "cooler_height", "cpu_cooler_missing",
+}
+
+
+def _repair_cpu_cooling(selection: dict, chosen: list[dict], candidates: list[dict], compatibility: list[dict]) -> dict | None:
+    """Resolve a CPU-cooling error from catalogue evidence before asking Qwen again.
+
+    Cooling is a bounded replacement problem: remove the current CPU cooler, try
+    each available real cooler, and retain the cheapest option that eliminates
+    all blocking cooling errors. Unknown socket or capacity remains a visible
+    warning rather than causing the whole quote to disappear.
+    """
+    current_errors = [
+        issue for issue in compatibility
+        if issue.get("severity") == "error" and issue.get("rule") in COOLING_ERROR_RULES
+    ]
+    if not current_errors:
+        return None
+    cooling_candidates = [
+        row for row in candidates
+        if _role(row) == "cooler" and cooling_kind(row) != "case_fan" and _available(row)
+    ]
+    if not cooling_candidates:
+        return None
+    base = [dict(row) for row in chosen if _role(row) != "cooler"]
+    ranked: list[tuple[int, float, int, dict]] = []
+    for row in cooling_candidates:
+        trial = [*base, {**row, "quantity": 1.0}]
+        issues = check_compatibility(trial, _role)
+        blocking = sum(
+            1 for issue in issues
+            if issue.get("severity") == "error" and issue.get("rule") in COOLING_ERROR_RULES
+        )
+        warnings = sum(
+            1 for issue in issues
+            if issue.get("severity") == "warning" and issue.get("rule") in COOLING_ERROR_RULES
+        )
+        ranked.append((blocking, _price(row), warnings, row))
+    blocking, _, _, replacement = min(ranked, key=lambda item: (item[0], item[1], item[2]))
+    if blocking:
+        return None
+    by_code = {row["code"]: row for row in candidates}
+    hardware_lines = [
+        line for line in selection["lines"]
+        if line.get("code") not in by_code or _role(by_code[line["code"]]) != "cooler"
+    ]
+    return {**selection, "lines": [*hardware_lines, {"code": replacement["code"], "quantity": 1.0}]}
+
+
+def _merge_validation_issues(compatibility: list[dict], errors: list[str]) -> list[dict]:
+    """Keep every unresolved validation error on the visible seller result."""
+    merged = [dict(issue) for issue in compatibility]
+    messages = {str(issue.get("message") or "") for issue in merged}
+    for index, message in enumerate(errors, start=1):
+        if message in messages:
+            continue
+        merged.append({
+            "severity": "error",
+            "rule": f"validation_unresolved_{index}",
+            "message": message,
+        })
+        messages.add(message)
+    return merged
+
+
 def _validation_status(compatibility: list[dict], corrected: bool = False) -> str:
     """Map deterministic evidence to the four seller-facing states."""
     if any(issue.get("severity") == "error" for issue in compatibility):
@@ -976,7 +1044,7 @@ def _validation_status(compatibility: list[dict], corrected: bool = False) -> st
     return "corrected" if corrected else "ok"
 
 
-def _insert_proposal(con, relation_id: int, variant: str, parent_id: int | None, selection: dict, chosen: list[dict], compatibility: list[dict], attempts: int) -> int:
+def _insert_proposal(con, relation_id: int, variant: str, parent_id: int | None, selection: dict, chosen: list[dict], compatibility: list[dict], attempts: int, unresolved: bool = False) -> int:
     finance = calculate(chosen)
     status = _validation_status(compatibility, corrected=attempts > 1)
     proposal_id = _insert_compatible(con, "proposals_v4", {
@@ -994,8 +1062,8 @@ def _insert_proposal(con, relation_id: int, variant: str, parent_id: int | None,
         "margin_rate": finance["margin_rate"],
         "compatibility_status": status,
         "compatibility_json": json.dumps(compatibility, ensure_ascii=False),
-        "ai_status": "ok" if attempts == 1 else "corrected",
-        "selected": 1 if variant == "main" and status != "error" else 0,
+        "ai_status": "incomplete" if unresolved else ("ok" if attempts == 1 else "corrected"),
+        "selected": 1 if variant == "main" else 0,
         "created_at": utcnow(),
     })
     for position, row in enumerate(chosen):
@@ -1101,13 +1169,13 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
         raise ValueError("Aucun article disponible ne correspond au catalogue exploitable.")
     profile = _request_profile(needs, constraints, variant, service_options)
     missing_pool = [role for role in profile["required_roles"] if not any(_role(row) == role for row in candidates)]
-    if missing_pool:
-        raise ValueError("Le catalogue disponible ne contient pas les composants requis : " + ", ".join(missing_pool))
     missing_services = [role for role in profile["required_services"] if not any(_role(row) == role for row in candidates)]
-    if missing_services:
-        raise ValueError("Les prestations cochées sont absentes du catalogue : " + ", ".join(missing_services))
     notify("preselection", 30, {
         "candidate_count": len(candidates),
+        "errors": [
+            *(["Familles matérielles absentes du catalogue : " + ", ".join(missing_pool)] if missing_pool else []),
+            *(["Prestations cochées absentes du catalogue : " + ", ".join(missing_services)] if missing_services else []),
+        ],
         "message": f"Je compare {len(candidates)} articles disponibles après élimination des choix inadaptés.",
     })
     parent = None
@@ -1123,6 +1191,7 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
             parent.append(merged)
     errors: list[str] = []
     previous: dict | None = None
+    last_result: tuple[dict, list[dict], list[dict], list[str], int] | None = None
     telemetry = {"prompt_chars": 0, "prompt_tokens": 0, "completion_tokens": 0, "model_calls": 0}
     max_attempts = 1 + int(config.get("OLLAMA_CORRECTION_ATTEMPTS", 2))
     for attempt in range(1, max_attempts + 1):
@@ -1158,7 +1227,6 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
         except (ValueError, KeyError, TypeError) as exc:
             errors = [str(exc)]
             continue
-        previous = selection
         notify("validation", 78, {
             "attempt": attempt,
             "message": "Je vérifie les compatibilités, les performances essentielles, le budget et la consommation électrique.",
@@ -1170,10 +1238,26 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
             parent,
             service_options,
         )
+        repaired = _repair_cpu_cooling(selection, chosen, candidates, compatibility)
+        if repaired is not None:
+            selection = repaired
+            notify("correction", 84, {
+                "attempt": attempt,
+                "message": "IAQuote remplace déterministement le refroidissement CPU à partir des références compatibles du catalogue.",
+            })
+            errors, chosen, compatibility = _validate_selection(
+                con, selection, candidates, needs, budget, constraints,
+                float(config.get("GENERATION_BUDGET_TOLERANCE", 150)),
+                variant,
+                parent,
+                service_options,
+            )
+        previous = selection
+        last_result = (selection, chosen, compatibility, list(errors), attempt)
         if errors:
             if attempt < max_attempts:
                 continue
-            raise ValueError("Proposition invalide après correction : " + " | ".join(errors))
+            break
         notify("enregistrement", 92, {
             "attempt": attempt,
             "message": "Les contrôles bloquants sont satisfaits ; j'enregistre la proposition et ses indicateurs.",
@@ -1185,6 +1269,36 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
         _mark_request_completed(con, relation_id, proposal_id)
         result = {"proposal_id": proposal_id, "attempts": attempt, "candidate_count": len(candidates), "duration_ms": int((time.monotonic()-started)*1000), "validation_errors": [], "compatibility": compatibility, **telemetry}
         notify("termine", 100, {**result, "message": "La proposition est prête. Son niveau de validation technique est affiché sur la fiche vendeur."})
+        return proposal_id, result
+    if last_result is not None:
+        selection, chosen, compatibility, unresolved_errors, attempt = last_result
+        compatibility = _merge_validation_issues(compatibility, unresolved_errors)
+        notify("enregistrement", 92, {
+            "attempt": attempt,
+            "errors": unresolved_errors,
+            "message": "La correction reste incomplète ; j'enregistre le résultat produit avec toutes ses erreurs pour arbitrage vendeur.",
+        })
+        relation_id = _proposal_relation_id(con, quote_id, request_id)
+        proposal_id = _insert_proposal(
+            con, relation_id, variant, parent_id, selection, chosen,
+            compatibility, attempt, unresolved=True,
+        )
+        if quote_id is not None and "status" in _table_columns(con, "quotes"):
+            con.execute("UPDATE quotes SET status='proposed' WHERE id=?", (quote_id,))
+        _mark_request_completed(con, relation_id, proposal_id)
+        result = {
+            "proposal_id": proposal_id,
+            "attempts": attempt,
+            "candidate_count": len(candidates),
+            "duration_ms": int((time.monotonic()-started)*1000),
+            "validation_errors": unresolved_errors,
+            "compatibility": compatibility,
+            **telemetry,
+        }
+        notify("termine", 100, {
+            **result,
+            "message": "La proposition est consultable. Elle reste à arbitrer car certains contrôles n'ont pas pu être satisfaits.",
+        })
         return proposal_id, result
     raise ValueError("Le modèle n'a produit aucune proposition exploitable après correction.")
 

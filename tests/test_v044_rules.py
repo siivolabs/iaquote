@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from app.db import connect
 from app.services.compatibility import estimate_power
 from app.services.proposals import (
@@ -99,7 +97,7 @@ def test_identical_variant_is_rejected_before_persistence(app):
     con.close()
 
 
-def test_identical_variant_is_never_saved(monkeypatch, app):
+def test_identical_variant_is_saved_but_explicitly_invalid(monkeypatch, app):
     con = connect(app.config["DATABASE_PATH"])
     quote_id, _ = create_quote(con, "Client", "PC gaming", 1200, "processeur AMD")
     monkeypatch.setattr("app.services.proposals.generate_json", lambda *args, **kwargs: _answer(AMD_CODES))
@@ -108,19 +106,22 @@ def test_identical_variant_is_never_saved(monkeypatch, app):
     )
     con.commit()
 
-    with pytest.raises(ValueError, match="Variante identique"):
-        generate_proposal(
-            con,
-            app.config,
-            quote_id,
-            "PC gaming",
-            1200,
-            "processeur AMD ; variante plus économique",
-            variant="economic",
-            parent_id=source_id,
-        )
-    con.rollback()
-    assert con.execute("SELECT COUNT(*) FROM proposals_v4").fetchone()[0] == 1
+    variant_id, meta = generate_proposal(
+        con,
+        app.config,
+        quote_id,
+        "PC gaming",
+        1200,
+        "processeur AMD ; variante plus économique",
+        variant="economic",
+        parent_id=source_id,
+    )
+    con.commit()
+    variant = con.execute("SELECT * FROM proposals_v4 WHERE id=?", (variant_id,)).fetchone()
+    assert variant["compatibility_status"] == "error"
+    assert variant["ai_status"] == "incomplete"
+    assert any("Variante identique" in error for error in meta["validation_errors"])
+    assert con.execute("SELECT COUNT(*) FROM proposals_v4").fetchone()[0] == 2
     con.close()
 
 

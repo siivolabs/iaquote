@@ -71,10 +71,15 @@ def test_ollama_unavailable_creates_no_proposal(monkeypatch, app):
     con.close()
 
 
-def test_budget_violation_is_never_saved(monkeypatch, app):
+def test_budget_violation_is_saved_for_seller_arbitration(monkeypatch, app):
     monkeypatch.setattr("app.services.proposals.generate_json", lambda *a, **k: answer(COMPLETE_AMD))
     con=connect(app.config["DATABASE_PATH"]); qid,_=create_quote(con,"","PC gaming",400,"AMD"); con.commit()
-    with pytest.raises(ValueError, match="Plafond commercial dépassé"):
-        generate_proposal(con,app.config,qid,"PC gaming",400,"AMD")
-    con.rollback(); assert con.execute("SELECT COUNT(*) FROM proposals_v4").fetchone()[0] == 0
+    pid, meta = generate_proposal(con,app.config,qid,"PC gaming",400,"AMD")
+    con.commit()
+    proposal = con.execute("SELECT * FROM proposals_v4 WHERE id=?", (pid,)).fetchone()
+    compatibility = json.loads(proposal["compatibility_json"])
+    assert proposal["compatibility_status"] == "warning"
+    assert proposal["selected"] == 1
+    assert not meta["validation_errors"]
+    assert any(issue["rule"] == "budget_target_exceeded" for issue in compatibility)
     con.close()

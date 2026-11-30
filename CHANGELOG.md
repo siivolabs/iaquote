@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 0.4.9 — Proposition toujours consultable et budget non bloquant
+
+- Le budget TTC devient une cible commerciale et non un plafond : la tolérance fixe de 150 € ne bloque plus l'enregistrement.
+- Tout dépassement est chiffré dans un avertissement visible ; Qwen3 reçoit l'instruction de préserver la complétude et la qualité technique minimale lorsque le budget est irréaliste.
+- Après les tentatives de correction, le dernier résultat structuré exploitable est enregistré même s'il conserve des erreurs ; son état `incomplete` et ses contrôles non résolus sont affichés au vendeur.
+- Une proposition principale en erreur reste sélectionnée dans l'historique et ouvre automatiquement sa fiche vendeur au lieu d'aboutir à un écran d'échec sans devis.
+- Les erreurs de refroidissement CPU déclenchent une réparation déterministe à partir des ventirads réellement disponibles ; le moins cher supprimant les erreurs bloquantes est injecté avant la revalidation.
+- Une prestation cochée mais absente du catalogue devient un avertissement visible sur le résultat plutôt qu'un arrêt préalable à la génération.
+- Les erreurs finales restent enregistrées dans `generation_runs_v4.validation_errors_json` même lorsque le traitement se termine avec une proposition consultable.
+- Une indisponibilité Ollama avant toute réponse structurée exploitable demeure un échec explicite ; aucun devis arbitraire n'est inventé sans sortie du modèle.
+- Schéma SQLite 9, volume Docker, identifiants, catalogue, références de prestations et données enrichies inchangés.
+- Version, santé, package Python et tag Docker mis à jour vers `0.4.9`.
+
 ## 0.4.8.1 — Références de prestations déterministes
 
 - Les cases Montage PC, Mise à jour BIOS et Installation système préfèrent désormais explicitement les références catalogue `106002`, `S1960012` et `C03E0001`.

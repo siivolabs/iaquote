@@ -193,8 +193,8 @@ def _worker(app, run_id: str, quote_id: int | None, request_id: int, needs: str,
                 variant, parent_id, progress, request_id=request_id,
                 service_options=service_options,
             )
-            con.execute("""UPDATE generation_runs_v4 SET proposal_id=?,status='completed',stage='termine',progress=100,attempts=?,candidate_count=?,duration_ms=?,validation_errors_json='[]',prompt_chars=?,prompt_tokens=?,completion_tokens=?,model_calls=?,updated_at=? WHERE id=?""",
-                (proposal_id, result["attempts"], result["candidate_count"], result["duration_ms"], result.get("prompt_chars", 0), result.get("prompt_tokens", 0), result.get("completion_tokens", 0), result.get("model_calls", 0), utcnow(), run_id))
+            con.execute("""UPDATE generation_runs_v4 SET proposal_id=?,status='completed',stage='termine',progress=100,attempts=?,candidate_count=?,duration_ms=?,validation_errors_json=?,prompt_chars=?,prompt_tokens=?,completion_tokens=?,model_calls=?,updated_at=? WHERE id=?""",
+                (proposal_id, result["attempts"], result["candidate_count"], result["duration_ms"], json.dumps(result.get("validation_errors") or [], ensure_ascii=False), result.get("prompt_chars", 0), result.get("prompt_tokens", 0), result.get("completion_tokens", 0), result.get("model_calls", 0), utcnow(), run_id))
             con.commit()
         except Exception as exc:
             con.rollback()

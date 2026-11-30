@@ -2,5 +2,5 @@
 /* V0.4.5: explicit validation levels and live technical trace. */
 .technical-log{max-height:310px;overflow:auto;margin:14px 0 0;padding:15px;border:1px solid var(--line);border-radius:9px;background:#06111a;color:#b9d7ea;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap}.validation-warning{color:var(--warn)}.validation-error{color:var(--bad)}.validation-ok,.validation-corrected{color:var(--ok)}
 
-/* V0.4.8.1: seller-controlled services with deterministic catalogue references. */
+/* V0.4.9: best-effort proposals remain visible with explicit seller arbitration. */
 .service-options{margin:4px 0 18px;padding:17px;border:1px solid var(--line);border-radius:11px}.service-options legend{padding:0 8px;color:var(--text);font-weight:850}.service-options>p{margin:0 0 13px;color:var(--muted);font-size:12px}.service-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.form-card .service-choice{display:flex;align-items:flex-start;gap:10px;margin:0;padding:12px;border:1px solid #2a4053;border-radius:9px;background:#0a1925;cursor:pointer}.form-card .service-choice input{width:auto;margin:3px 0 0;accent-color:var(--accent)}.service-choice span,.service-choice b,.service-choice small{display:block}.service-choice small{color:var(--muted);font-weight:500}@media(max-width:800px){.service-grid{grid-template-columns:1fr}}

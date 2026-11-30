@@ -1,8 +1,19 @@
-# IAQuote 0.4.8.1
+# IAQuote 0.4.9
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.8.1 corrige la correspondance entre les cases de prestations et les références réelles du catalogue, tout en conservant toutes les protections et fonctions de la V0.4.8.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.9 transforme la validation en aide à la décision : une proposition exploitable reste toujours consultable, même lorsque le budget est dépassé ou que certains contrôles demeurent en erreur.
 
-## Correction V0.4.8.1
+## Nouveautés V0.4.9
+
+- le budget redevient une **cible non bloquante** : il n'existe plus de plafond à 150 € ; un dépassement est affiché comme avertissement vendeur ;
+- lorsque le budget demandé est irréaliste, Qwen3 doit préserver la complétude et la qualité technique minimale, puis proposer la configuration cohérente la moins chère du catalogue ;
+- après les tentatives de correction, le dernier résultat exploitable est enregistré et ouvert même s'il reste invalide ; toutes les erreurs non résolues sont conservées sur la fiche vendeur ;
+- une proposition principale en erreur reste sélectionnée dans l'historique afin que le vendeur puisse l'examiner, la comparer et lancer une variante ;
+- les erreurs de refroidissement CPU déclenchent une résolution déterministe : IAQuote teste les vrais ventirads disponibles et injecte le moins cher qui supprime les incompatibilités bloquantes ;
+- une prestation cochée mais absente devient un avertissement visible au lieu de masquer entièrement la proposition ;
+- le journal de génération conserve les erreurs de validation même lorsque le traitement se termine avec un résultat consultable ;
+- aucune migration SQLite : schéma 9, volume, identifiants et données enrichies restent inchangés.
+
+## Correction V0.4.8.1 conservée
 
 - **Montage PC** préfère explicitement la référence `106002` ;
 - **Mise à jour BIOS** préfère explicitement la référence `S1960012` ;
@@ -14,7 +25,7 @@ IAQuote est une application locale de préparation de propositions commerciales.
 ## Fonctionnalités V0.4.8 conservées
 
 - quatre cases explicites pilotent **Montage PC**, **Mise à jour BIOS**, **Installation Windows** et **Licence Windows** ; elles sont indépendantes et la licence reste décochée par défaut ;
-- les prestations cochées sont ajoutées par IAQuote, jamais choisies ou supprimées par Qwen3 ; une prestation cochée absente du catalogue interrompt la génération avec un message explicite ;
+- les prestations cochées sont ajoutées par IAQuote, jamais choisies ou supprimées par Qwen3 ; une prestation absente est maintenant signalée sur la proposition consultable ;
 - leur coût est réservé avant l'arbitrage matériel et les variantes reprennent exactement les choix de la proposition source ;
 - une couche de normalisation en lecture seule interprète les libellés enrichis français et hétérogènes sans modifier `technical_json` ; `manual_technical_json` reste prioritaire ;
 - `Support du processeur`, `Contrôleur mémoire`, `Format de mémoire`, `Ventilateur fourni`, `NVMe`, `Consommation`, `Longueur` et `Epaisseur` alimentent désormais les champs canoniques du validateur ;
@@ -39,11 +50,11 @@ IAQuote est une application locale de préparation de propositions commerciales.
 - présélection diversifiée par famille (pertinence, disponibilité, prix bas et proximité de l'enveloppe) ;
 - 60 candidats au maximum par défaut, au lieu de transmettre toutes les fiches détaillées ;
 - caractéristiques limitées aux données utiles à la décision et notes métier tronquées de façon sûre ;
-- budget cible prioritaire, avec une tolérance commerciale configurable de 150 € qui exige une justification précise ;
+- budget cible prioritaire mais non bloquant ; tout dépassement est chiffré et présenté au vendeur ;
 - préférence NVIDIA légère pour le jeu, jamais transformée en interdiction d'une meilleure solution AMD ;
 - validation sur les fiches complètes conservées dans SQLite : stock, fonctions requises, marque, budget et compatibilités ;
 - corrections ciblées : Qwen3 conserve les choix valides et remplace seulement les composants responsables ;
-- aucun fallback commercial : une réponse invalide ou une indisponibilité Ollama n'enregistre aucune proposition.
+- le dernier résultat structuré exploitable est conservé après les corrections, avec un état honnête ; une indisponibilité Ollama avant toute réponse exploitable reste un échec explicite.
 
 ## Mesures et diagnostic
 
@@ -71,7 +82,7 @@ OLLAMA_TIMEOUT_SECONDS=180
 OLLAMA_CORRECTION_ATTEMPTS=2
 GENERATION_CANDIDATES_PER_ROLE=6
 GENERATION_MAX_CANDIDATES=60
-GENERATION_BUDGET_TOLERANCE=150
+GENERATION_BUDGET_TOLERANCE=150  # conservée pour compatibilité, non bloquante depuis V0.4.9
 GENERATION_KNOWLEDGE_CHARS=120
 ```
 
@@ -81,12 +92,12 @@ Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre d
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.8.1`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.9`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.8.1"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.9"}`.
 
 ## Développement
 

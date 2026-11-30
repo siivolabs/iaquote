@@ -56,7 +56,8 @@ def test_prompt_keeps_only_decision_data_and_stays_bounded():
     assert "TECHNICAL_BULK_SHOULD_NOT_LEAK" not in prompt
     assert len(payload["catalogue_compact"]) == 60
     assert payload["demande"]["budget_cible_ttc"] == 1200
-    assert payload["demande"]["plafond_commercial_ttc"] == 1350
+    assert payload["demande"]["plafond_commercial_ttc"] is None
+    assert payload["demande"]["budget_est_un_objectif_non_bloquant"] is True
     assert "gpu" in payload["demande"]["fonctions_indispensables"]
     assert payload["demande"]["priorites_usage"] == [
         "Fortnite/Unreal Engine : impact GPU prioritaire",
@@ -80,7 +81,7 @@ def test_correction_prompt_preserves_valid_choices_and_targets_errors():
     assert "remplace seulement" in correction["instruction"]
 
 
-def test_commercial_tolerance_requires_a_specific_justification(app):
+def test_budget_overrun_is_a_visible_non_blocking_warning(app):
     con = connect(app.config["DATABASE_PATH"])
     candidates = [dict(row) for row in con.execute("SELECT * FROM products")]
     justified = _answer()
@@ -89,8 +90,9 @@ def test_commercial_tolerance_requires_a_specific_justification(app):
     assert sum(float(row["sale_price_ttc"]) for row in chosen) == 1062
 
     unjustified = _answer(["Choix performant.", "Plateforme cohérente.", "Stock disponible."])
-    errors, _, _ = _validate_selection(con, unjustified, candidates, "PC gaming", 950, "AMD", 150)
-    assert any("non justifié" in error for error in errors)
+    errors, _, compatibility = _validate_selection(con, unjustified, candidates, "PC gaming", 950, "AMD", 150)
+    assert not errors
+    assert any(issue["rule"] == "budget_target_exceeded" for issue in compatibility)
     con.close()
 
 
