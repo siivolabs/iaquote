@@ -23,16 +23,41 @@ SYSTEM_PROMPT = """Tu es le moteur d'arbitrage commercial d'IAQuote. Le calcul a
 Travaille par élimination : couvre d'abord les fonctions indispensables, respecte les contraintes, vérifie la cohérence de la plateforme, puis utilise le budget là où le gain est perceptible pour les usages du client. Pour un PC gaming neuf, un Ryzen 3/Core 3 n'est pas commercialement défendable : sélectionne au minimum un Ryzen 5/Core 5 et une carte mère de gamme cohérente. Choisis un SSD NVMe par défaut, sauf exception explicitement demandée. Dimensionne l'alimentation avec la consommation CPU/GPU, une réserve pour les pics, la recommandation fabricant, la connectique et la qualité ; ne surdimensionne pas sans bénéfice précis. Une variante doit modifier réellement la configuration source et respecter la marque ou le refroidissement demandé. Pour un PC, sélectionne une configuration fonctionnelle et équilibrée. Ne choisis ni écran ni périphérique sauf demande explicite. Privilégie le budget cible ; le plafond commercial ne peut être utilisé que si le bénéfice client est précis et explicitement justifié dans un argument. Un stock boutique positif signifie disponible immédiatement ; un stock central positif signifie commandable. Un pack remplace ses éléments inclus : ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes adaptés au client) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
 
 
-ROLE_TOKENS = [
+VALID_ROLES = {
+    "motherboard", "gpu", "cpu", "ram", "storage", "psu", "case_fan",
+    "case", "cooler", "os", "assembly",
+}
+
+# The commercial category is the strongest statement of the product's primary
+# function.  Cooling categories deliberately come before CPU/GPU categories so
+# a product sold as a "refroidissement CPU" is not mistaken for a processor.
+CATEGORY_ROLE_TOKENS = [
+    ("case_fan", ("ventilateur boitier", "ventilateur de boitier", "case fan", "chassis fan")),
+    ("cooler", ("ventirad", "watercooling", "refroidissement", "cpu cooler", "cooler", " aio ")),
     ("motherboard", ("carte mere", "motherboard", "mainboard")),
-    ("gpu", ("carte graphique", "geforce", "radeon", " gpu ", "rtx ", "rx ")),
-    ("cpu", ("processeur", " cpu ", "ryzen", "core i", "core 3", "core 5", "core 7", "core 9", "core ultra", "athlon")),
+    ("gpu", ("carte graphique", "graphics card", " gpu ")),
+    ("cpu", ("processeur", "processor", " cpu ")),
+    ("ram", ("memoire", " ram ", "dimm")),
+    ("storage", (" ssd ", "disque", "stockage", "nvme", "hdd")),
+    ("psu", ("alimentation", "power supply", " psu ", "bloc alim")),
+    ("case", ("boitier", "chassis", "tour pc")),
+    ("os", ("systeme exploitation", "licence os", "software")),
+    ("assembly", ("montage", "assemblage", "installation", "prestation")),
+]
+
+# Designations are the second source of identity.  Generic "CPU" is omitted
+# here: it commonly appears in the name of a cooler.  Product-family names are
+# strong enough to recognise processors while keeping accessories distinct.
+DESIGNATION_ROLE_TOKENS = [
+    ("motherboard", ("carte mere", "motherboard", "mainboard")),
+    ("gpu", ("carte graphique", "graphics card", "geforce", "radeon", "rtx ", "rx ")),
+    ("cpu", ("processeur", "processor", "ryzen", "core i", "core 3", "core 5", "core 7", "core 9", "core ultra", "athlon", "pentium", "celeron")),
     ("ram", ("memoire", " ram ", "ddr4", "ddr5", "dimm")),
     ("storage", (" ssd ", "disque", "stockage", "nvme", "hdd")),
     ("psu", ("alimentation", "power supply", " psu ", "bloc alim")),
     ("case_fan", ("ventilateur boitier", "ventilateur de boitier", "case fan", "chassis fan")),
     ("case", ("boitier", "chassis", "tour pc")),
-    ("cooler", ("ventirad", "watercooling", "refroidissement", "cooler", " aio ")),
+    ("cooler", ("ventirad", "watercooling", "refroidissement", "cpu cooler", "cooler", " aio ")),
     ("os", (" windows ", "systeme exploitation", "licence os")),
     ("assembly", ("montage", "assemblage", "installation")),
 ]
@@ -56,16 +81,57 @@ ESSENTIAL_TECH_TERMS = {
 }
 
 
+def _role_from_tokens(value: object, rules) -> str | None:
+    text = f" {normalize_key(str(value or ''))} "
+    for role, tokens in rules:
+        if any(token in text for token in tokens):
+            return role
+    return None
+
+
+def _manual_primary_role(row: dict) -> str | None:
+    """Read an optional seller correction without changing the SQLite schema."""
+    raw = row.get("manual_technical_json")
+    if not raw:
+        return None
+    try:
+        manual = raw if isinstance(raw, dict) else json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(manual, dict):
+        return None
+    value = normalize_key(str((manual or {}).get("primary_role") or "")).replace(" ", "_")
+    aliases = {"cpu_cooler": "cooler", "chassis_fan": "case_fan"}
+    value = aliases.get(value, value)
+    return value if value in VALID_ROLES else None
+
+
 def _role(row: dict) -> str:
+    """Return the stable primary function of a catalogue item.
+
+    V0.4.5 asked the cooling detector first.  Enriched references to a bundled
+    fan (for example AMD Wraith) could therefore turn a processor into a case
+    fan.  V0.4.6 establishes a strict identity hierarchy: explicit seller
+    correction, commercial category, designation, then technical inference as
+    a last resort only.
+    """
+    manual = _manual_primary_role(row)
+    if manual:
+        return manual
+    category = _role_from_tokens(row.get("category"), CATEGORY_ROLE_TOKENS)
+    if category:
+        return category
+    designation = _role_from_tokens(
+        row.get("designation") or row.get("designation_snapshot"),
+        DESIGNATION_ROLE_TOKENS,
+    )
+    if designation:
+        return designation
     cooling = cooling_kind(row)
     if cooling == "case_fan":
         return "case_fan"
     if cooling == "cpu_cooler":
         return "cooler"
-    text = f" {normalize_key(str(row.get('designation','')) + ' ' + str(row.get('category','')))} "
-    for role, tokens in ROLE_TOKENS:
-        if any(token in text for token in tokens):
-            return role
     return str(row.get("article_type") or "other")
 
 

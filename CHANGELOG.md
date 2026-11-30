@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.4.6 — Classification fonctionnelle stable
+
+- La fonction principale d'un article suit désormais une hiérarchie explicite : correction vendeur, catégorie commerciale, désignation, puis inférence technique en dernier recours.
+- Les informations secondaires issues de l'enrichissement, notamment un ventilateur ou un ventirad fourni, ne peuvent plus transformer un processeur Ryzen/Core en ventilateur de boîtier.
+- Les catégories de refroidissement restent prioritaires dans leur propre famille afin qu'un `CPU cooler` soit reconnu comme ventirad, et non comme processeur.
+- Tests de non-régression sur Ryzen 5 5500, Ryzen 3 3200G Wraith Stealth, Intel Core, RTX avec ventilateurs, Arctic P12 et Arctic Freezer 36.
+- Le filtre commercial gaming revoit les processeurs réels : Ryzen 3/Core 3 restent refusés, Ryzen 5/Core 5 et supérieurs restent candidats.
+- Aucun changement du schéma 9, du volume SQLite, des données enrichies ni de l'identité Docker.
+- Version, santé, package Python et tag Docker mis à jour vers `0.4.6`.
+
 ## 0.4.5 — Compatibilités, valeur d'usage et suivi temps réel
 
 - Refus des modules SO-DIMM dans une tour de bureau et contrôle explicite du format mémoire.

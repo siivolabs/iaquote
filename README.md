@@ -1,8 +1,17 @@
-# IAQuote 0.4.5
+# IAQuote 0.4.6
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.5 fiabilise les compatibilités matérielles, protège les performances des alternatives, adapte le boîtier à l'usage et rend la génération observable en langage courant comme en logs techniques.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.6 corrige la régression de classification qui pouvait interpréter un processeur enrichi avec des informations de refroidissement comme un ventilateur de boîtier. Toutes les protections de la V0.4.5 sont conservées.
 
-## Corrections V0.4.5
+## Correction V0.4.6
+
+- la nature principale d'un article est déterminée d'abord par une éventuelle correction vendeur, puis par sa catégorie commerciale et sa désignation ;
+- les caractéristiques techniques enrichies servent uniquement de dernier recours pour préciser un article ambigu ;
+- un Ryzen/Core reste un processeur même si sa fiche mentionne un ventilateur ou un refroidisseur fourni ;
+- un ventilateur de boîtier et un refroidissement CPU restent deux familles séparées ;
+- le contrôle préalable des fonctions indispensables retrouve de nouveau les CPU AMD/Intel réellement disponibles ;
+- aucune donnée catalogue ne doit être réimportée ou réenrichie.
+
+## Protections conservées de la V0.4.5
 
 - la présélection et la validation distinguent désormais DIMM et SO-DIMM ; un module portable est refusé pour une tour de bureau ;
 - les ventilateurs de boîtier forment une famille séparée et ne peuvent plus être présentés comme refroidissement CPU ;
@@ -61,12 +70,12 @@ Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre d
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.5`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.6`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.5"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.6"}`.
 
 ## Développement
 
