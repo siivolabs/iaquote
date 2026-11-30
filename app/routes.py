@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import uuid
 
@@ -8,6 +9,8 @@ from flask import Blueprint, abort, current_app, flash, jsonify, redirect, rende
 
 from .db import connect, health, utcnow
 from .services.catalog import effective_technical
+from .services.products import insert_compatible as _insert_product_compatible
+from .services.products import update_compatible as _update_product_compatible
 from .services.proposals import (
     OllamaError,
     create_quote,
@@ -98,10 +101,15 @@ def catalogue():
 
 def _product_payload(form) -> dict:
     technical = form.get("technical_json", "{}").strip() or "{}"
-    json.loads(technical)
+    parsed = json.loads(technical)
+    if not isinstance(parsed, dict):
+        raise ValueError("Les caractéristiques techniques doivent être un objet JSON.")
+    article_type = form.get("article_type", "hardware").strip()
+    if article_type not in {"hardware", "software", "service", "pack"}:
+        raise ValueError("Le type d'article est invalide.")
     return {
         "code": form.get("code", "").strip(), "designation": form.get("designation", "").strip(),
-        "category": form.get("category", "").strip(), "article_type": form.get("article_type", "hardware"),
+        "category": form.get("category", "").strip(), "article_type": article_type,
         "brand": form.get("brand", "").strip(), "sale_price_ttc": float(form.get("sale_price_ttc") or 0),
         "purchase_price_ht": float(form["purchase_price_ht"]) if form.get("purchase_price_ht") else None,
         "stock_shop": float(form.get("stock_shop") or 0), "stock_central": float(form.get("stock_central") or 0),
@@ -122,14 +130,13 @@ def product_edit(code: str | None = None):
                 if not data["code"] or not data["designation"]:
                     raise ValueError("La référence et la désignation sont obligatoires.")
                 if code:
-                    con.execute("""UPDATE products SET designation=?,category=?,article_type=?,brand=?,sale_price_ttc=?,purchase_price_ht=?,stock_shop=?,stock_central=?,commercial_status=?,technical_json=?,knowledge_text=?,image_url=?,type_manually_set=1,updated_at=? WHERE code=?""",
-                        (data["designation"], data["category"], data["article_type"], data["brand"], data["sale_price_ttc"], data["purchase_price_ht"], data["stock_shop"], data["stock_central"], data["commercial_status"], data["technical_json"], data["knowledge_text"], data["image_url"], utcnow(), code))
+                    _update_product_compatible(con, code, data)
                 else:
-                    con.execute("""INSERT INTO products(code,designation,category,article_type,brand,sale_price_ttc,purchase_price_ht,stock_shop,stock_central,commercial_status,technical_json,knowledge_text,image_url,type_manually_set,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,?,?)""",
-                        (data["code"], data["designation"], data["category"], data["article_type"], data["brand"], data["sale_price_ttc"], data["purchase_price_ht"], data["stock_shop"], data["stock_central"], data["commercial_status"], data["technical_json"], data["knowledge_text"], data["image_url"], utcnow(), utcnow()))
+                    _insert_product_compatible(con, data)
                 con.commit(); flash("Article enregistré.", "success")
                 return redirect(url_for("main.catalogue"))
-            except (ValueError, json.JSONDecodeError) as exc:
+            except (ValueError, json.JSONDecodeError, sqlite3.Error, RuntimeError) as exc:
+                con.rollback()
                 flash(str(exc), "error")
         return render_template("product_form.html", product=product)
     finally:

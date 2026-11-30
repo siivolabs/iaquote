@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 0.4.7 — Écriture historique et validation déterministe
+
+- Création et modification d'articles adaptées par `PRAGMA table_info(products)` : `imported_at` est renseigné à la création lorsqu'il existe, puis préservé à la modification ; aucun schéma historique n'est reconstruit.
+- Coût d'achat inconnu conservé à `NULL`, JSON technique validé, doublons de référence refusés et erreurs SQLite rendues dans le formulaire plutôt qu'en page HTTP 500.
+- Contrôles bloquants renforcés sur sockets et générations CPU, DDR4/DDR5, DIMM/SO-DIMM, refroidissement CPU, dimensions GPU/boîtier, puissance et connectique PSU.
+- SSD NVMe maintenu par défaut, sauf demande explicite de SATA, réemploi ou réparation.
+- Arbitrage gaming fondé sur le coût complet CPU + carte mère + RAM + refroidissement, après réservation des prestations, afin d'éviter de sacrifier le GPU.
+- Rôles distincts pour montage, mise à jour BIOS, installation système et licence Windows ; une prestation requise indisponible produit un état « À vérifier » au lieu de disparaître silencieusement.
+- Alternatives tenues de préserver les prestations et les performances essentielles ; bascule AMD/Intel et validation différentielle conservées.
+- États vendeur honnêtes : Validée, À vérifier, Invalide et Corrigée uniquement après revalidation complète.
+- Aucun changement du schéma 9, du volume `iaquote_iaquote_data`, de l'utilisateur Docker `10001:0`, des identifiants, enrichissements ou données SQLite.
+- Version, santé, package Python et tag Docker mis à jour vers `0.4.7`.
+
 ## 0.4.6 — Classification fonctionnelle stable
 
 - La fonction principale d'un article suit désormais une hiérarchie explicite : correction vendeur, catégorie commerciale, désignation, puis inférence technique en dernier recours.

@@ -32,6 +32,38 @@ def _value(tech: dict, *names):
     return None
 
 
+def _values(tech: dict, *names) -> list:
+    wanted = {normalize_key(name).replace(" ", "_") for name in names}
+    result = []
+    for key, value in _flatten(tech):
+        tail = key.rsplit("_", 1)[-1]
+        if key in wanted or tail in wanted or any(key.endswith(f"_{name}") for name in wanted):
+            result.append(value)
+    return result
+
+
+def _tokens(values) -> set[str]:
+    text = normalize_key(" ".join(str(value) for value in values if value not in (None, "")))
+    return {token for token in re.split(r"[^a-z0-9+.-]+", text) if token}
+
+
+def _truth(value) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    text = normalize_key(str(value or "")).strip()
+    if text in {"1", "true", "yes", "oui", "required", "requis", "necessaire"}:
+        return True
+    if text in {"0", "false", "no", "non", "not required", "inutile"}:
+        return False
+    return None
+
+
+def _socket_set(row: dict | None, *names) -> set[str]:
+    values = _values(effective_technical(row or {}), *names)
+    text = normalize_key(" ".join(str(value) for value in values))
+    return set(re.findall(r"\b(?:am[2345]|fm[12+]?|lga\s*\d{3,4}|strx\d*|tr4)\b", text))
+
+
 def _number(value):
     if isinstance(value, (int, float)):
         return float(value)
@@ -81,6 +113,54 @@ def memory_form_factor(row: dict | None) -> str | None:
         return "sodimm"
     if re.search(r"\bu\s*dimm\b|\budimm\b|\bdimm\b|memoire bureau|desktop memory", text):
         return "dimm"
+    return None
+
+
+def memory_generations(row: dict | None) -> set[str]:
+    values = _values(
+        effective_technical(row or {}),
+        "memory_type", "supported_memory", "supported_memory_types", "ram_type", "type_memoire", "ddr",
+    )
+    explicit = set(re.findall(r"\bddr[345]\b", normalize_key(" ".join(str(value) for value in values))))
+    if explicit:
+        return explicit
+    return set(re.findall(r"\bddr[345]\b", _row_text(row)))
+
+
+def cpu_generation(row: dict | None) -> str | None:
+    tech = effective_technical(row or {})
+    explicit = _value(tech, "cpu_generation", "processor_generation", "generation_processeur", "generation")
+    if explicit not in (None, ""):
+        return normalize_key(str(explicit))
+    text = _row_text(row)
+    ryzen = re.search(r"\bryzen\s+[3579]\s+([1-9])\d{3}[a-z]*\b", text)
+    if ryzen:
+        return f"ryzen {ryzen.group(1)}000"
+    intel = re.search(r"\b(?:core\s+(?:ultra\s+)?[3579i-]*\s*)?(\d{2})(?:\d{3})[a-z]*\b", text)
+    if intel:
+        return f"intel {int(intel.group(1))}th"
+    return None
+
+
+def bios_update_required(cpu: dict | None, board: dict | None) -> bool | None:
+    """Return a deterministic BIOS-service decision when catalogue data allows it."""
+    cpu_tech = effective_technical(cpu or {})
+    board_tech = effective_technical(board or {})
+    direct = _value(cpu_tech, "bios_update_required", "requires_bios_update", "mise_a_jour_bios_requise")
+    if direct is None:
+        direct = _value(board_tech, "bios_update_required", "requires_bios_update", "mise_a_jour_bios_requise")
+    answer = _truth(direct)
+    if answer is not None:
+        return answer
+    generation = cpu_generation(cpu)
+    supported = _values(board_tech, "supported_cpu_generations", "cpu_generations", "generations_cpu_supportees")
+    native = _values(board_tech, "native_cpu_generations", "cpu_generations_without_bios_update", "generations_cpu_natives")
+    if generation and supported:
+        supported_text = normalize_key(" ".join(str(value) for value in supported))
+        if generation not in supported_text:
+            return False  # This is a hard generation mismatch, reported separately.
+        if native:
+            return generation not in normalize_key(" ".join(str(value) for value in native))
     return None
 
 
@@ -151,18 +231,27 @@ def check(lines: list[dict], role_getter) -> list[dict]:
     if cpu and board:
         cs = _value(effective_technical(cpu), "socket", "cpu_socket", "socket_cpu")
         bs = _value(effective_technical(board), "socket", "cpu_socket", "socket_cpu")
-        if cs and bs and normalize_key(str(cs)) != normalize_key(str(bs)):
+        cpu_sockets = _socket_set(cpu, "socket", "cpu_socket", "socket_cpu")
+        board_sockets = _socket_set(board, "socket", "cpu_socket", "socket_cpu")
+        if cpu_sockets and board_sockets and cpu_sockets.isdisjoint(board_sockets):
             issues.append({"severity": "error", "rule": "cpu_socket", "message": f"Sockets incompatibles : processeur {cs}, carte mère {bs}."})
-        elif not (cs and bs):
+        elif not (cpu_sockets and board_sockets):
             issues.append({"severity": "warning", "rule": "cpu_socket", "message": "Socket processeur/carte mère incomplet : vérification manuelle requise."})
+        generation = cpu_generation(cpu)
+        supported = _values(
+            effective_technical(board),
+            "supported_cpu_generations", "cpu_generations", "generations_cpu_supportees",
+        )
+        if generation and supported and generation not in normalize_key(" ".join(str(value) for value in supported)):
+            issues.append({"severity": "error", "rule": "cpu_generation", "message": f"Génération CPU non prise en charge par la carte mère : {generation}."})
 
     ram = by_role.get("ram")
     if board and ram:
-        bt = _value(effective_technical(board), "memory_type", "ram_type", "type_memoire", "ddr")
-        rt = _value(effective_technical(ram), "memory_type", "ram_type", "type_memoire", "ddr")
-        if bt and rt and normalize_key(str(bt)) != normalize_key(str(rt)):
-            issues.append({"severity": "error", "rule": "memory_type", "message": f"Mémoire incompatible : carte mère {bt}, mémoire {rt}."})
-        elif not (bt and rt):
+        board_memory = memory_generations(board)
+        ram_memory = memory_generations(ram)
+        if board_memory and ram_memory and board_memory.isdisjoint(ram_memory):
+            issues.append({"severity": "error", "rule": "memory_type", "message": f"Mémoire incompatible : carte mère {', '.join(sorted(board_memory)).upper()}, mémoire {', '.join(sorted(ram_memory)).upper()}."})
+        elif not (board_memory and ram_memory):
             issues.append({"severity": "warning", "rule": "memory_type", "message": "Type de mémoire incomplet : vérification manuelle requise."})
         ram_format = memory_form_factor(ram)
         board_format = memory_form_factor(board)
@@ -189,10 +278,23 @@ def check(lines: list[dict], role_getter) -> list[dict]:
     if cpu and cooler:
         cs = _value(effective_technical(cpu), "socket", "cpu_socket", "socket_cpu")
         supported = _value(effective_technical(cooler), "supported_sockets", "cpu_socket", "socket_cpu", "sockets")
-        if cs and supported and normalize_key(str(cs)) not in normalize_key(str(supported)):
+        cpu_sockets = _socket_set(cpu, "socket", "cpu_socket", "socket_cpu")
+        cooler_sockets = _socket_set(cooler, "supported_sockets", "cpu_socket", "socket_cpu", "sockets")
+        if cpu_sockets and cooler_sockets and cpu_sockets.isdisjoint(cooler_sockets):
             issues.append({"severity": "error", "rule": "cooler_socket", "message": f"Refroidissement CPU incompatible : socket {cs} absent des sockets pris en charge ({supported})."})
-        elif not supported:
+        elif not cooler_sockets:
             issues.append({"severity": "warning", "rule": "cooler_socket", "message": "Compatibilité socket du refroidissement CPU inconnue : vérification requise."})
+        cpu_tdp = _power_value(cpu, "tdp", "tdp_w", "thermal_design_power", "processor_base_power", "ppt_w")
+        cooler_capacity = _power_value(cooler, "cooling_capacity_w", "max_tdp_w", "tdp_support", "tdp_max")
+        if cpu_tdp and cooler_capacity and cooler_capacity < cpu_tdp:
+            issues.append({"severity": "error", "rule": "cooler_capacity", "message": f"Refroidissement CPU insuffisant ({cooler_capacity:g} W < {cpu_tdp:g} W)."})
+        elif cpu_tdp and not cooler_capacity:
+            issues.append({"severity": "warning", "rule": "cooler_capacity", "message": "Capacité thermique du refroidissement inconnue : vérification requise."})
+        if case:
+            cooler_height = _power_value(cooler, "height_mm", "cooler_height_mm", "hauteur_mm")
+            case_height = _power_value(case, "max_cpu_cooler_height_mm", "cooler_clearance_mm", "hauteur_ventirad_max_mm")
+            if cooler_height and case_height and cooler_height > case_height:
+                issues.append({"severity": "error", "rule": "cooler_height", "message": f"Ventirad trop haut pour le boîtier ({cooler_height:g} mm > {case_height:g} mm)."})
     if cpu and not cooler:
         included = _value(effective_technical(cpu), "cooler_included", "included_cooler", "ventirad_inclus", "refroidissement_inclus")
         text = _row_text(cpu)
@@ -220,4 +322,24 @@ def check(lines: list[dict], role_getter) -> list[dict]:
                 issues.append({"severity": "warning", "rule": "psu_manufacturer", "message": f"Le calcul de consommation accepte {watt:g} W, sous la recommandation fabricant de {manufacturer:g} W : connectique, qualité et pics transitoires à confirmer."})
         elif gpu:
             issues.append({"severity": "warning", "rule": "psu_consumption", "message": "Consommation CPU/GPU incomplète : dimensionnement fondé sur la recommandation fabricant disponible."})
+        if gpu:
+            required_connectors = _values(
+                effective_technical(gpu),
+                "power_connectors", "required_power_connectors", "gpu_power_connector", "connecteurs_alimentation",
+            )
+            supplied_connectors = _values(
+                effective_technical(psu),
+                "pcie_connectors", "gpu_connectors", "power_connectors", "connecteurs_pcie",
+            )
+            required_text = normalize_key(" ".join(str(value) for value in required_connectors))
+            supplied_text = normalize_key(" ".join(str(value) for value in supplied_connectors))
+            if required_text and supplied_text:
+                if "12vhpwr" in required_text and "12vhpwr" not in supplied_text and "12v-2x6" not in supplied_text:
+                    issues.append({"severity": "error", "rule": "psu_connectors", "message": "Connectique alimentation incompatible : le GPU exige un connecteur 12VHPWR/12V-2x6 absent de l'alimentation."})
+                required_8pin = sum(int(value or 1) for value in re.findall(r"(?:(\d+)\s*x\s*)?(?:8\s*pin|6\s*\+\s*2)", required_text))
+                supplied_8pin = sum(int(value or 1) for value in re.findall(r"(?:(\d+)\s*x\s*)?(?:8\s*pin|6\s*\+\s*2)", supplied_text))
+                if required_8pin and supplied_8pin < required_8pin:
+                    issues.append({"severity": "error", "rule": "psu_connectors", "message": f"Connectique alimentation insuffisante : {required_8pin} connecteur(s) PCIe 8 broches requis, {supplied_8pin} disponible(s)."})
+            elif required_text and not supplied_text:
+                issues.append({"severity": "warning", "rule": "psu_connectors", "message": "Connectique PCIe de l'alimentation non documentée : vérification requise."})
     return issues

@@ -1,17 +1,20 @@
-# IAQuote 0.4.6
+# IAQuote 0.4.7
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.6 corrige la régression de classification qui pouvait interpréter un processeur enrichi avec des informations de refroidissement comme un ventilateur de boîtier. Toutes les protections de la V0.4.5 sont conservées.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.7 fiabilise l'écriture dans les catalogues SQLite historiques et rend déterministes les contrôles techniques, l'intégration des prestations et l'arbitrage du budget gaming. Toutes les protections et fonctions de la V0.4.6 sont conservées.
 
-## Correction V0.4.6
+## Correction V0.4.7
 
-- la nature principale d'un article est déterminée d'abord par une éventuelle correction vendeur, puis par sa catégorie commerciale et sa désignation ;
-- les caractéristiques techniques enrichies servent uniquement de dernier recours pour préciser un article ambigu ;
-- un Ryzen/Core reste un processeur même si sa fiche mentionne un ventilateur ou un refroidisseur fourni ;
-- un ventilateur de boîtier et un refroidissement CPU restent deux familles séparées ;
-- le contrôle préalable des fonctions indispensables retrouve de nouveau les CPU AMD/Intel réellement disponibles ;
+- les créations d'articles inspectent le schéma `products` existant et renseignent `imported_at` lorsqu'il est obligatoire ; les modifications le préservent ;
+- les écritures hardware, software, service et pack conservent un coût inconnu à `NULL`, valident le JSON, refusent les références en double et ne renvoient plus de page 500 brute pour une erreur SQLite attendue ;
+- sockets et générations CPU, DDR4/DDR5, DIMM/SO-DIMM, refroidissement, dimensions GPU/boîtier, puissance et connectique PSU sont contrôlés avant l'enregistrement d'une proposition ;
+- le NVMe reste obligatoire par défaut, hors exception SATA, réparation ou réemploi explicitement demandée ;
+- le coût complet de la plateforme CPU/carte mère/RAM/refroidissement est comparé au GPU après réservation des prestations ;
+- montage, mise à jour BIOS, installation système et licence Windows ont des rôles distincts et sont budgétés selon la demande ;
+- les alternatives préservent les prestations de la source et ne peuvent pas effondrer les performances graphiques ;
+- l'état vendeur distingue **Validée**, **À vérifier**, **Invalide** et **Corrigée** après revalidation complète ;
 - aucune donnée catalogue ne doit être réimportée ou réenrichie.
 
-## Protections conservées de la V0.4.5
+## Protections conservées des V0.4.5 et V0.4.6
 
 - la présélection et la validation distinguent désormais DIMM et SO-DIMM ; un module portable est refusé pour une tour de bureau ;
 - les ventilateurs de boîtier forment une famille séparée et ne peuvent plus être présentés comme refroidissement CPU ;
@@ -70,12 +73,12 @@ Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre d
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.6`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.7`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.6"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.7"}`.
 
 ## Développement
 

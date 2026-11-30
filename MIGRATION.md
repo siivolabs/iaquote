@@ -1,19 +1,21 @@
-# Migration vers IAQuote 0.4.6
+# Migration vers IAQuote 0.4.7
 
 La migration est exécutée au démarrage dans une transaction. Elle ne supprime, ne renomme et ne reconstruit aucune table ou colonne.
 
 ## Schéma 9 inchangé
 
-La V0.4.6 conserve intégralement le schéma 9 de la V0.4.5. Aucune table ni colonne n'est ajoutée par ce correctif. La table `generation_events_v4` reste utilisée pour le suivi en temps réel :
+La V0.4.7 conserve intégralement le schéma 9 de la V0.4.6. Aucune table ni colonne n'est ajoutée par ce correctif. Les tables de devis, d'enrichissement, de progression et tous leurs identifiants restent inchangés.
 
-- identifiant auto-incrémenté et référence vers `generation_runs_v4.id` ;
-- étape et pourcentage réel ;
-- niveau, message en langage courant et détails techniques JSON ;
-- horodatage UTC.
+La correction de `products.imported_at` se situe volontairement dans la couche d'écriture :
 
-La création est additive et idempotente. Les générations historiques, leurs métriques du schéma 8 et toutes les propositions restent inchangées. Aucun événement artificiel n'est ajouté aux anciennes générations.
+- `PRAGMA table_info(products)` détermine les colonnes réellement présentes ;
+- une création renseigne `imported_at` avec l'horodatage UTC si la colonne existe ;
+- une modification ne touche jamais `imported_at` et ne remplace que les champs éditables ;
+- un coût d'achat non renseigné reste `NULL` ;
+- les enrichissements, caractéristiques manuelles, identifiants et séquences restent en place ;
+- aucune copie, reconstruction ou réimportation du catalogue n'est effectuée.
 
-Le mécanisme d'écriture adaptative de la V0.4.2 est conservé :
+Le mécanisme d'écriture adaptative des devis reste lui aussi inchangé :
 
 - `quotes` reçoit les champs historiques obligatoires lorsqu'ils existent ;
 - le schéma V0.4 historique conserve `client_name`, `constraints_text` et la relation `proposals_v4.quote_id -> quote_requests_v4.id` ;
@@ -26,13 +28,13 @@ Aucune colonne `quote_id` n'est ajoutée à une table historique et aucune clé 
 
 ```bash
 docker run --rm --user 0:0 -v iaquote_iaquote_data:/data:ro \
-  -v "$PWD":/backup alpine sh -c 'cp /data/devisia.sqlite /backup/devisia-before-0.4.6.sqlite'
+  -v "$PWD":/backup alpine sh -c 'cp /data/devisia.sqlite /backup/devisia-before-0.4.7.sqlite'
 ```
 
-Déployer ensuite sans supprimer `iaquote_iaquote_data`.
+Déployer ensuite sans supprimer `iaquote_iaquote_data` et sans modifier l'utilisateur `10001:0`.
 
-Les tests automatisés reconstruisent le schéma historique, préservent 279 articles et les identifiants existants, puis créent un nouveau devis et une proposition complète. Ils vérifient aussi la stabilité de la fonction principale des CPU/GPU face aux informations de refroidissement, DIMM/SO-DIMM, le refroidissement CPU, les pertes de performances GPU, le positionnement des boîtiers, le calcul électrique, les événements de progression et les compteurs Ollama.
+Les tests automatisés recréent les schémas compact et historique, préservent les articles et identifiants existants, créent et modifient des articles hardware/software/service avec `imported_at`, puis vérifient les devis, les compatibilités, les prestations, le NVMe, l'équilibre CPU/GPU, les alternatives, les quatre statuts de validation, la progression et les compteurs Ollama.
 
 ## Retour arrière
 
-Arrêter 0.4.6 puis redéployer l'image 0.4.5. Le schéma est identique ; aucune suppression de table ni restauration n'est nécessaire. Restaurer la sauvegarde uniquement si les données applicatives créées après le déploiement doivent elles aussi revenir à leur état antérieur.
+Arrêter 0.4.7 puis redéployer l'image 0.4.6. Le schéma est identique ; aucune suppression de table ni restauration n'est nécessaire. Restaurer la sauvegarde uniquement si les données applicatives créées après le déploiement doivent elles aussi revenir à leur état antérieur.

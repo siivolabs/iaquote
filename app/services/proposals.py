@@ -8,6 +8,7 @@ from typing import Callable
 
 from .catalog import effective_technical, normalize_key
 from .compatibility import (
+    bios_update_required,
     check as check_compatibility,
     cooling_kind,
     estimate_power,
@@ -25,13 +26,17 @@ Travaille par élimination : couvre d'abord les fonctions indispensables, respec
 
 VALID_ROLES = {
     "motherboard", "gpu", "cpu", "ram", "storage", "psu", "case_fan",
-    "case", "cooler", "os", "assembly",
+    "case", "cooler", "os", "assembly", "bios_update", "os_install", "os_license",
 }
 
 # The commercial category is the strongest statement of the product's primary
 # function.  Cooling categories deliberately come before CPU/GPU categories so
 # a product sold as a "refroidissement CPU" is not mistaken for a processor.
 CATEGORY_ROLE_TOKENS = [
+    ("bios_update", ("mise a jour bios", "maj bios", "bios update", "flash bios")),
+    ("os_install", ("installation systeme", "installation windows", "installation os", "configuration windows")),
+    ("os_license", ("licence windows", "license windows", "licence os", "windows licence")),
+    ("assembly", ("montage pc", "assemblage pc", "montage complet", "assemblage complet", "montage", "assemblage")),
     ("case_fan", ("ventilateur boitier", "ventilateur de boitier", "case fan", "chassis fan")),
     ("cooler", ("ventirad", "watercooling", "refroidissement", "cpu cooler", "cooler", " aio ")),
     ("motherboard", ("carte mere", "motherboard", "mainboard")),
@@ -41,14 +46,17 @@ CATEGORY_ROLE_TOKENS = [
     ("storage", (" ssd ", "disque", "stockage", "nvme", "hdd")),
     ("psu", ("alimentation", "power supply", " psu ", "bloc alim")),
     ("case", ("boitier", "chassis", "tour pc")),
-    ("os", ("systeme exploitation", "licence os", "software")),
-    ("assembly", ("montage", "assemblage", "installation", "prestation")),
+    ("os", ("systeme exploitation",)),
 ]
 
 # Designations are the second source of identity.  Generic "CPU" is omitted
 # here: it commonly appears in the name of a cooler.  Product-family names are
 # strong enough to recognise processors while keeping accessories distinct.
 DESIGNATION_ROLE_TOKENS = [
+    ("bios_update", ("mise a jour bios", "maj bios", "bios update", "flash bios")),
+    ("os_install", ("installation systeme", "installation windows", "installation os", "configuration windows")),
+    ("os_license", ("licence windows", "license windows", "licence os", "windows 11", "windows 10")),
+    ("assembly", ("montage pc", "assemblage pc", "montage complet", "assemblage complet", "montage", "assemblage")),
     ("motherboard", ("carte mere", "motherboard", "mainboard")),
     ("gpu", ("carte graphique", "graphics card", "geforce", "radeon", "rtx ", "rx ")),
     ("cpu", ("processeur", "processor", "ryzen", "core i", "core 3", "core 5", "core 7", "core 9", "core ultra", "athlon", "pentium", "celeron")),
@@ -58,16 +66,18 @@ DESIGNATION_ROLE_TOKENS = [
     ("case_fan", ("ventilateur boitier", "ventilateur de boitier", "case fan", "chassis fan")),
     ("case", ("boitier", "chassis", "tour pc")),
     ("cooler", ("ventirad", "watercooling", "refroidissement", "cpu cooler", "cooler", " aio ")),
-    ("os", (" windows ", "systeme exploitation", "licence os")),
-    ("assembly", ("montage", "assemblage", "installation")),
+    ("os", ("systeme exploitation",)),
 ]
 
 
 ROLE_BUDGET_SHARES = {
     "cpu": 0.18, "motherboard": 0.13, "ram": 0.09, "storage": 0.09,
     "gpu": 0.34, "psu": 0.08, "case": 0.07, "cooler": 0.07,
-    "os": 0.10, "assembly": 0.07,
+    "os": 0.10, "assembly": 0.07, "bios_update": 0.03,
+    "os_install": 0.05, "os_license": 0.11,
 }
+
+SERVICE_ROLES = {"assembly", "bios_update", "os_install", "os_license"}
 
 ESSENTIAL_TECH_TERMS = {
     "cpu": ("socket", "core", "coeur", "thread", "frequency", "frequence", "tdp", "graphics", "graphique"),
@@ -101,7 +111,10 @@ def _manual_primary_role(row: dict) -> str | None:
     if not isinstance(manual, dict):
         return None
     value = normalize_key(str((manual or {}).get("primary_role") or "")).replace(" ", "_")
-    aliases = {"cpu_cooler": "cooler", "chassis_fan": "case_fan"}
+    aliases = {
+        "cpu_cooler": "cooler", "chassis_fan": "case_fan",
+        "bios": "bios_update", "windows_install": "os_install", "windows_license": "os_license",
+    }
     value = aliases.get(value, value)
     return value if value in VALID_ROLES else None
 
@@ -151,7 +164,23 @@ def _request_profile(needs: str, constraints: str, variant: str = "main") -> dic
     required = ["cpu", "motherboard", "ram", "storage", "psu", "case"] if pc else []
     if pc and dedicated_gpu:
         required.append("gpu")
-    recommended = ["cooler", "os", "assembly"] if pc else []
+    assembled = pc and any(token in text for token in (
+        "assemble", "assemblee", "assemblage", "montage", "pc complet", "configuration complete",
+    ))
+    ready_to_use = pc and any(token in text for token in (
+        "pret a utiliser", "prete a utiliser", "pret a l emploi", "prete a l emploi", "cle en main", "ready to use",
+    ))
+    windows_requested = pc and any(token in text for token in (
+        "windows", "licence systeme", "licence os", "license windows",
+    ))
+    required_services = []
+    if assembled:
+        required_services.append("assembly")
+    if ready_to_use:
+        required_services.append("os_install")
+    if windows_requested:
+        required_services.append("os_license")
+    recommended = ["cooler", "bios_update", *required_services] if pc else []
     priorities = []
     if "fortnite" in text:
         priorities.append("Fortnite/Unreal Engine : impact GPU prioritaire")
@@ -166,6 +195,8 @@ def _request_profile(needs: str, constraints: str, variant: str = "main") -> dic
     ))
     return {"text": text, "pc": pc, "gaming": gaming, "brand": brand, "variant": variant,
             "storage_exception": storage_exception,
+            "assembled": assembled, "ready_to_use": ready_to_use,
+            "windows_requested": windows_requested, "required_services": required_services,
             "required_roles": required, "recommended_roles": recommended,
             "priorities": priorities, "terms": terms}
 
@@ -261,6 +292,16 @@ def _price(row: dict) -> float:
     return float(row.get("sale_price_ttc") if row.get("sale_price_ttc") is not None else row.get("price") or 0)
 
 
+def _service_reservation(candidates: list[dict], profile: dict) -> tuple[float, dict[str, float]]:
+    """Reserve the cheapest available required service before hardware scoring."""
+    detail: dict[str, float] = {}
+    for role in profile.get("required_services", []):
+        prices = [_price(row) for row in candidates if _role(row) == role]
+        if prices:
+            detail[role] = min(prices)
+    return round(sum(detail.values()), 2), detail
+
+
 def _diverse_shortlist(ranked: list[tuple[float, dict]], role: str, budget: float | None, limit: int) -> list[dict]:
     """Keep relevance, affordability and price diversity without flooding Qwen."""
     if not ranked:
@@ -291,9 +332,13 @@ def _candidate_rows(con, needs: str = "", budget: float | None = None, constrain
     rows = [row for row in rows if _available(row)]
     profile = _request_profile(needs, constraints, variant)
     rows = [row for row in rows if _commercially_allowed(row, profile)]
+    reserved_services, _ = _service_reservation(rows, profile)
+    hardware_budget = max(0.0, float(budget) - reserved_services) if budget is not None else None
     grouped: dict[str, list[tuple[float, dict]]] = defaultdict(list)
     for row in rows:
-        grouped[_role(row)].append((_candidate_score(row, profile, budget), row))
+        role = _role(row)
+        scoring_budget = budget if role in SERVICE_ROLES else hardware_budget
+        grouped[role].append((_candidate_score(row, profile, scoring_budget), row))
     selected: list[dict] = []
     seen: set[str] = set()
     preferred_roles = profile["required_roles"] + profile["recommended_roles"]
@@ -301,11 +346,12 @@ def _candidate_rows(con, needs: str = "", budget: float | None = None, constrain
     for role in ordered_roles:
         ranked = grouped.get(role, [])
         role_limit = limit_per_group if role in preferred_roles else max(2, limit_per_group // 3)
-        for row in _diverse_shortlist(ranked, role, budget, role_limit):
+        role_budget = budget if role in SERVICE_ROLES else hardware_budget
+        for row in _diverse_shortlist(ranked, role, role_budget, role_limit):
             if row["code"] not in seen:
                 selected.append(row); seen.add(row["code"])
     # Include a small global relevance tail for accessories explicitly requested by the client.
-    for _, row in sorted(((_candidate_score(r, profile, budget), r) for r in rows), key=lambda pair: -pair[0])[:12]:
+    for _, row in sorted(((_candidate_score(r, profile, hardware_budget), r) for r in rows), key=lambda pair: -pair[0])[:12]:
         if row["code"] not in seen:
             selected.append(row); seen.add(row["code"])
     return selected[:max_candidates]
@@ -471,6 +517,8 @@ def _budget_ceiling(budget: float | None, tolerance: float = 150.0) -> float | N
 
 def _prompt(needs: str, budget: float | None, constraints: str, candidates: list[dict], variant: str = "main", parent: list[dict] | None = None, errors: list[str] | None = None, previous: dict | None = None, budget_tolerance: float = 150.0, knowledge_limit: int = 120) -> str:
     profile = _request_profile(needs, constraints, variant)
+    reserved_services, service_detail = _service_reservation(candidates, profile)
+    hardware_budget = max(0.0, float(budget) - reserved_services) if budget is not None else None
     request = {
         "besoins": needs,
         "contraintes": constraints,
@@ -478,7 +526,11 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
         "budget_cible_ttc": budget,
         "plafond_commercial_ttc": _budget_ceiling(budget, budget_tolerance),
         "fonctions_indispensables": profile["required_roles"],
+        "prestations_indispensables": profile["required_services"],
         "fonctions_a_prevoir_si_disponibles": profile["recommended_roles"],
+        "cout_prestations_reserve_ttc": reserved_services,
+        "detail_prestations_reservees": service_detail,
+        "budget_materiel_apres_prestations_ttc": hardware_budget,
         "priorites_usage": profile["priorities"],
         "principes_commerciaux": [
             "gaming neuf : Ryzen 5/Core 5 minimum et carte mere de gamme coherente",
@@ -489,10 +541,12 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
             "boitier choisi selon l'usage : economique et fonctionnel en bureautique, ventilation et finition valorisantes en gaming",
             "une alternative preserve les performances essentielles, en particulier le GPU pour le jeu",
             "variante differente de la proposition source et conforme au changement demande",
+            "reserver les prestations indispensables avant de repartir le budget materiel",
+            "comparer le cout de plateforme CPU + carte mere + RAM + refroidissement avant de sacrifier le GPU",
         ],
         "reperes_budget_par_fonction": {
-            role: round(float(budget) * ROLE_BUDGET_SHARES[role], 2)
-            for role in profile["required_roles"] if budget is not None and role in ROLE_BUDGET_SHARES
+            role: round(float(hardware_budget) * ROLE_BUDGET_SHARES[role], 2)
+            for role in profile["required_roles"] if hardware_budget is not None and role in ROLE_BUDGET_SHARES
         },
     }
     if parent:
@@ -622,6 +676,16 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
     for role in profile["required_roles"]:
         if role not in roles:
             errors.append(f"Composant indispensable manquant : {role}")
+    for role in profile.get("required_services", []):
+        available = any(_role(row) == role for row in candidates)
+        if role not in roles and available:
+            errors.append(f"Prestation indispensable manquante : {role}")
+        elif role not in roles:
+            comparison_warnings.append({
+                "severity": "warning",
+                "rule": f"service_unavailable_{role}",
+                "message": f"Prestation indisponible dans le catalogue : {role}. Le devis doit être vérifié avant présentation.",
+            })
     if profile["brand"]:
         cpus = [row for row in chosen if _role(row) == "cpu"]
         if not cpus or profile["brand"] not in normalize_key(" ".join(str(cpus[0].get(k) or "") for k in ("brand", "designation"))):
@@ -658,6 +722,26 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
                     f"{selected_price:.2f} € sélectionnés alors que {best['designation']} à {_price(best):.2f} € "
                     "est disponible sans bénéfice bureautique justifié"
                 )
+        cpu = next((row for row in chosen if _role(row) == "cpu"), None)
+        board = next((row for row in chosen if _role(row) == "motherboard"), None)
+        bios_required = bios_update_required(cpu, board) if cpu and board else None
+        if bios_required is True and "bios_update" not in roles:
+            if any(_role(row) == "bios_update" for row in candidates):
+                errors.append("Mise à jour BIOS requise mais prestation absente de la proposition")
+            else:
+                comparison_warnings.append({
+                    "severity": "warning",
+                    "rule": "bios_update_unavailable",
+                    "message": "Mise à jour BIOS requise, mais aucune prestation correspondante n'est disponible dans le catalogue.",
+                })
+        elif bios_required is False and "bios_update" in roles:
+            errors.append("Prestation BIOS injustifiée : le catalogue indique que le couple CPU/carte mère n'exige pas de mise à jour")
+        elif bios_required is None and "bios_update" in roles:
+            comparison_warnings.append({
+                "severity": "warning",
+                "rule": "bios_update_unknown",
+                "message": "La nécessité de la mise à jour BIOS sélectionnée n'est pas documentée : validation vendeur requise.",
+            })
 
     if parent:
         if _configuration_signature(chosen) == _configuration_signature(parent):
@@ -692,7 +776,28 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
                         "rule": "alternative_gpu_performance",
                         "message": "Performances GPU de l'alternative non comparables automatiquement : validation vendeur requise avant présentation au client.",
                     })
+        parent_roles = {_role(row) for row in parent}
+        for service_role in sorted(SERVICE_ROLES & parent_roles):
+            if service_role not in roles:
+                errors.append(f"Alternative incomplète : la prestation {service_role} de la proposition source a disparu")
     finance = calculate(chosen)
+    if profile["gaming"]:
+        gpu_total = sum(_price(row) * float(row.get("quantity") or 1) for row in chosen if _role(row) == "gpu")
+        platform_total = sum(
+            _price(row) * float(row.get("quantity") or 1)
+            for row in chosen if _role(row) in {"cpu", "motherboard", "ram", "cooler"}
+        )
+        service_total = sum(
+            _price(row) * float(row.get("quantity") or 1)
+            for row in chosen if _role(row) in SERVICE_ROLES
+        )
+        material_reference = max(1.0, (float(budget) - service_total) if budget is not None else finance["total_ttc"] - service_total)
+        if gpu_total and platform_total > gpu_total * 1.55 and platform_total > material_reference * 0.48:
+            errors.append(
+                "Répartition gaming déséquilibrée : la plateforme CPU/carte mère/RAM/refroidissement "
+                f"représente {platform_total:.2f} € contre {gpu_total:.2f} € pour le GPU ; "
+                "comparer une plateforme complète moins coûteuse avant de dégrader les performances graphiques"
+            )
     if budget is not None:
         target = float(budget)
         ceiling = float(_budget_ceiling(budget, budget_tolerance))
@@ -740,9 +845,18 @@ def _number_from_row(row: dict, *names) -> float | None:
     return None
 
 
+def _validation_status(compatibility: list[dict], corrected: bool = False) -> str:
+    """Map deterministic evidence to the four seller-facing states."""
+    if any(issue.get("severity") == "error" for issue in compatibility):
+        return "error"
+    if any(issue.get("severity") == "warning" for issue in compatibility):
+        return "warning"
+    return "corrected" if corrected else "ok"
+
+
 def _insert_proposal(con, relation_id: int, variant: str, parent_id: int | None, selection: dict, chosen: list[dict], compatibility: list[dict], attempts: int) -> int:
     finance = calculate(chosen)
-    status = "error" if any(x["severity"] == "error" for x in compatibility) else "warning" if compatibility else "ok"
+    status = _validation_status(compatibility, corrected=attempts > 1)
     proposal_id = _insert_compatible(con, "proposals_v4", {
         "quote_id": relation_id,
         "parent_id": parent_id,
@@ -759,7 +873,7 @@ def _insert_proposal(con, relation_id: int, variant: str, parent_id: int | None,
         "compatibility_status": status,
         "compatibility_json": json.dumps(compatibility, ensure_ascii=False),
         "ai_status": "ok" if attempts == 1 else "corrected",
-        "selected": 1 if variant == "main" else 0,
+        "selected": 1 if variant == "main" and status != "error" else 0,
         "created_at": utcnow(),
     })
     for position, row in enumerate(chosen):
