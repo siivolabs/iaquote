@@ -1,10 +1,10 @@
-# Migration vers IAQuote 0.4.11.1
+# Migration vers IAQuote 0.4.11.2
 
 La migration est exécutée au démarrage dans une transaction. Elle ne supprime, ne renomme et ne reconstruit aucune table ou colonne.
 
 ## Schéma 10 additif
 
-La V0.4.11.1 conserve toutes les tables historiques et les ajouts de la V0.4.11 :
+La V0.4.11.2 conserve toutes les tables historiques et les ajouts de la V0.4.11 :
 
 - `products.normalized_technical_json` : vue canonique régénérable ;
 - `products.qualification_status` : `unqualified`, `qualified`, `needs_review`, `insufficient` ou `error` ;
@@ -22,20 +22,22 @@ Les tables de devis, propositions, enrichissements et génération restent intac
 
 ```bash
 docker run --rm --user 0:0 -v iaquote_iaquote_data:/data:ro \
-  -v "$PWD":/backup alpine sh -c 'cp /data/devisia.sqlite /backup/devisia-before-0.4.11.1.sqlite'
+  -v "$PWD":/backup alpine sh -c 'cp /data/devisia.sqlite /backup/devisia-before-0.4.11.2.sqlite'
 ```
 
 Déployer ensuite sans supprimer `iaquote_iaquote_data` et sans modifier l'utilisateur `10001:0`.
 
 Après démarrage :
 
-1. vérifier `/api/health` et la version `0.4.11.1` ;
-2. ouvrir **Administration → Diagnostics** et exécuter les 39 contrôles ;
+1. vérifier `/api/health` et la version `0.4.11.2` ;
+2. ouvrir **Administration → Diagnostics** et exécuter les 43 contrôles ;
 3. vérifier que 11 contrôles historiques sont indiqués comme corrigés et qu'aucune régression n'est signalée ;
 4. ouvrir **Administration → Qualification du catalogue** ;
 5. lancer d'abord la qualification de l'existant, puis examiner les états `needs_review` et `insufficient`.
 
 L'enrichissement externe reste désactivé tant que `ENRICHMENT_URL_TEMPLATE` et `ENRICHMENT_ALLOWED_HOSTS` ne sont pas explicitement configurés.
+
+La V0.4.11.2 n'ajoute aucune table ni colonne. La traçabilité avant/après correction utilise le champ JSON déjà présent dans `generation_events_v4`.
 
 ## Retour arrière
 

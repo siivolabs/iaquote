@@ -22,7 +22,7 @@ from ..db import utcnow
 
 
 SYSTEM_PROMPT = """Tu es le moteur d'arbitrage commercial d'IAQuote. Le calcul a déjà éliminé les articles indisponibles et présélectionné des choix réalistes. Tu choisis EXCLUSIVEMENT des codes du catalogue compact fourni.
-Travaille par élimination : couvre d'abord les fonctions indispensables, respecte les contraintes, vérifie la cohérence de la plateforme, puis utilise le budget là où le gain est perceptible pour les usages du client. Pour un PC gaming neuf, un Ryzen 3/Core 3 n'est pas commercialement défendable : sélectionne au minimum un Ryzen 5/Core 5 et une carte mère de gamme cohérente. Choisis un SSD NVMe par défaut, sauf exception explicitement demandée. Pour le refroidissement CPU, vérifie d'abord le socket et l'encombrement. Utilise une capacité thermique ou une recommandation constructeur uniquement lorsqu'elle est explicitement fournie ; son absence n'est pas une incompatibilité. Lorsque cette donnée manque, arbitre entre les refroidisseurs physiquement compatibles selon le processeur, l'usage, le silence recherché et le budget, sans inventer de puissance de dissipation. Dimensionne l'alimentation avec la consommation CPU/GPU, une réserve pour les pics, la recommandation fabricant, la connectique et la qualité ; ne surdimensionne pas sans bénéfice précis. Une variante doit modifier réellement la configuration source et respecter la marque ou le refroidissement demandé. Pour un PC, sélectionne une configuration fonctionnelle et équilibrée. Ne choisis ni écran ni périphérique sauf demande explicite. Le budget est une cible commerciale, jamais un motif pour rendre une configuration techniquement incomplète : s'il est irréaliste, propose la configuration complète et cohérente la moins chère que permet le catalogue, puis explique précisément l'écart. Un stock boutique positif signifie disponible immédiatement ; un stock central positif signifie commandable. Un pack remplace ses éléments inclus : ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes adaptés au client) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
+Travaille par élimination : couvre d'abord les fonctions indispensables, respecte les contraintes, vérifie la cohérence de la plateforme, puis utilise le budget là où le gain est perceptible pour les usages du client. Pour un PC gaming neuf, un Ryzen 3/Core 3 n'est pas commercialement défendable : sélectionne au minimum un Ryzen 5/Core 5, une carte mère de gamme cohérente et 16 Go de RAM au total. Choisis un SSD NVMe par défaut, sauf exception explicitement demandée. Pour le refroidissement CPU, vérifie d'abord le socket et l'encombrement. Utilise une capacité thermique ou une recommandation constructeur uniquement lorsqu'elle est explicitement fournie ; son absence n'est pas une incompatibilité. Lorsque cette donnée manque, arbitre entre les refroidisseurs physiquement compatibles selon le processeur, l'usage, le silence recherché et le budget, sans inventer de puissance de dissipation. Dimensionne l'alimentation avec la consommation CPU/GPU, une réserve pour les pics, la recommandation fabricant, la connectique et la qualité ; ne surdimensionne pas sans bénéfice précis. Une variante doit modifier réellement la configuration source et respecter la marque ou le refroidissement demandé. Pour un PC, sélectionne une configuration fonctionnelle et équilibrée. Ne choisis ni écran ni périphérique sauf demande explicite. Le budget est une cible commerciale, jamais un motif pour rendre une configuration techniquement incomplète : s'il est irréaliste, propose la configuration complète et cohérente la moins chère que permet le catalogue, puis explique précisément l'écart. Un stock boutique positif signifie disponible immédiatement ; un stock central positif signifie commandable. Un pack remplace ses éléments inclus : ne facture jamais le pack et ses éléments séparément. Réponds uniquement en JSON avec title, summary, arguments (exactement 3 textes adaptés au client) et lines [{code, quantity}]. N'invente jamais un code, un prix, un stock ou une caractéristique."""
 
 
 VALID_ROLES = {
@@ -90,6 +90,9 @@ SERVICE_CODE_BY_ROLE = {
 }
 SERVICE_ROLE_BY_CODE = {code: role for role, code in SERVICE_CODE_BY_ROLE.items()}
 SERVICE_MARKER_RE = re.compile(r"\s*\[\[IAQUOTE_SERVICES:([a-z_,]*)\]\]\s*", re.I)
+MEMORY_CARD_RE = re.compile(
+    r"\b(?:carte\s+memoire|memory\s+card|micro\s*sd(?:hc|xc)?|microsd(?:hc|xc)?|sdhc|sdxc|compactflash)\b"
+)
 
 
 def normalize_service_options(value: dict | None) -> dict[str, bool] | None:
@@ -157,6 +160,14 @@ def _manual_primary_role(row: dict) -> str | None:
     return value if value in VALID_ROLES else None
 
 
+def _is_removable_memory(row: dict) -> bool:
+    """Distinguish storage cards from RAM despite a generic ``Mémoire`` category."""
+    text = normalize_key(" ".join(str(row.get(key) or "") for key in (
+        "designation", "designation_snapshot", "category", "knowledge_text", "technical_json",
+    )))
+    return bool(MEMORY_CARD_RE.search(text))
+
+
 def _role(row: dict) -> str:
     """Return the stable primary function of a catalogue item.
 
@@ -172,6 +183,11 @@ def _role(row: dict) -> str:
     manual = _manual_primary_role(row)
     if manual:
         return manual
+    # Some real catalogue cards use the generic category "Mémoire". Their
+    # designation is nevertheless explicit (microSD/SDXC/etc.). Handle that
+    # unambiguous storage identity before the generic RAM category token.
+    if _is_removable_memory(row):
+        return "storage"
     category = _role_from_tokens(row.get("category"), CATEGORY_ROLE_TOKENS)
     if category:
         return category
@@ -280,6 +296,35 @@ def _is_nvme(row: dict) -> bool:
     return bool(re.search(r"\bnvme\b|\bpcie\b|m[.]?2\s*(?:pcie|nvme)", text))
 
 
+def _ram_capacity_gb(row: dict) -> float | None:
+    """Return the total capacity represented by one catalogue RAM line."""
+    canonical = normalized_technical(row)
+    value = canonical.get("memory_capacity_gb", canonical.get("capacity_gb"))
+    try:
+        if value not in (None, ""):
+            return float(value)
+    except (TypeError, ValueError):
+        pass
+    text = _row_text(row)
+    kit = re.search(r"\b(\d+)\s*x\s*(\d+(?:[.,]\d+)?)\s*(?:go|gb)\b", text)
+    if kit:
+        return float(kit.group(1)) * float(kit.group(2).replace(",", "."))
+    values = re.findall(r"\b(\d+(?:[.,]\d+)?)\s*(?:go|gb)\b", text)
+    return float(values[0].replace(",", ".")) if values else None
+
+
+def _gaming_ram_error(rows: list[dict]) -> str | None:
+    """Return a blocking message when a known gaming RAM total is below 16 GB."""
+    ram_rows = [row for row in rows if _role(row) == "ram"]
+    capacities = [(_ram_capacity_gb(row), float(row.get("quantity") or 1)) for row in ram_rows]
+    if not capacities or not all(capacity is not None for capacity, _ in capacities):
+        return None
+    installed = sum(float(capacity) * quantity for capacity, quantity in capacities if capacity is not None)
+    if installed < 16:
+        return f"Mémoire gaming insuffisante : {installed:g} Go installés, 16 Go minimum requis"
+    return None
+
+
 def _commercially_allowed(row: dict, profile: dict) -> bool:
     role = _role(row)
     text = _row_text(row)
@@ -323,6 +368,10 @@ def _candidate_score(row: dict, profile: dict, budget: float | None) -> float:
         score += 35
     if profile["gaming"] and role == "motherboard" and re.search(r"\bb[3-8]\d{2}(?!\d)", haystack):
         score += 25
+    if profile["gaming"] and role == "ram":
+        capacity = _ram_capacity_gb(row)
+        if capacity is not None:
+            score += 55 if capacity >= 16 else -80
     if profile["pc"] and role == "storage" and _is_nvme(row):
         score += 40
     price = float(row.get("sale_price_ttc") or row.get("price") or 0)
@@ -634,6 +683,7 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
         "priorites_usage": profile["priorities"],
         "principes_commerciaux": [
             "gaming neuf : Ryzen 5/Core 5 minimum et carte mere de gamme coherente",
+            "gaming neuf : 16 Go de RAM installes au minimum, y compris avec plusieurs modules",
             "tour de bureau : RAM DIMM uniquement ; ne jamais confondre SO-DIMM et DIMM",
             "un ventilateur de boitier ne remplace jamais un refroidissement CPU",
             "refroidissement CPU : verifier d'abord le socket et l'encombrement",
@@ -694,6 +744,109 @@ def _normalize_ai_output(data: dict, candidates: list[dict]) -> dict:
     if len(arguments) != 3:
         raise ValueError("Le modèle doit fournir exactement trois arguments commerciaux.")
     return {"title": str(data.get("title") or "Proposition IA")[:160], "summary": str(data.get("summary") or "")[:2000], "arguments": arguments, "lines": lines}
+
+
+def _selection_references(selection: dict | None, candidates: list[dict]) -> list[dict]:
+    """Build the bounded, reasoning-free reference trace stored in run events."""
+    if not selection:
+        return []
+    by_code = {row["code"]: row for row in candidates}
+    result = []
+    for line in selection.get("lines") or []:
+        code = str(line.get("code") or "")
+        row = by_code.get(code)
+        if row:
+            result.append({"code": code, "quantity": float(line.get("quantity") or 1), "role": _role(row)})
+    return result
+
+
+def _reference_changes(before: dict | None, after: dict, candidates: list[dict]) -> dict:
+    previous = {item["code"]: item for item in _selection_references(before, candidates)}
+    current = {item["code"]: item for item in _selection_references(after, candidates)}
+    return {
+        "added": [current[code] for code in sorted(current.keys() - previous.keys())],
+        "removed": [previous[code] for code in sorted(previous.keys() - current.keys())],
+        "unchanged": [current[code] for code in sorted(current.keys() & previous.keys())],
+    }
+
+
+CORRECTION_RULE_ROLES = {
+    "cpu_socket": {"cpu", "motherboard"},
+    "cpu_generation": {"cpu", "motherboard"},
+    "memory_type": {"ram", "motherboard"},
+    "memory_form_factor": {"ram", "motherboard"},
+    "gpu_length": {"gpu", "case"},
+    "cpu_cooling_kind": {"cooler"},
+    "cooler_socket": {"cooler"},
+    "cooler_capacity": {"cooler"},
+    "cooler_height": {"cooler"},
+    "cpu_cooler_missing": {"cooler"},
+    "psu_power": {"psu"},
+    "psu_connectors": {"psu"},
+}
+
+
+def _correction_roles(errors: list[str], compatibility: list[dict]) -> set[str]:
+    """Identify the only component families a correction may replace."""
+    roles: set[str] = set()
+    for issue in compatibility:
+        if issue.get("severity") == "error":
+            roles.update(CORRECTION_RULE_ROLES.get(str(issue.get("rule") or ""), set()))
+    for message in errors:
+        text = normalize_key(message)
+        missing = re.search(r"(?:composant|prestation) indispensable manquant\s*:\s*([a-z_]+)", text)
+        if missing and missing.group(1) in VALID_ROLES:
+            roles.add(missing.group(1))
+        service = re.search(r"prestation\s+([a-z_]+)", text)
+        if service and service.group(1) in SERVICE_ROLES:
+            roles.add(service.group(1))
+        if "contrainte processeur" in text or "positionnement gaming" in text:
+            roles.add("cpu")
+        if "carte mere d entree de gamme" in text:
+            roles.add("motherboard")
+        if "stockage non conforme" in text:
+            roles.add("storage")
+        if "format memoire" in text or "memoire gaming insuffisante" in text:
+            roles.add("ram")
+        if "boitier bureautique" in text:
+            roles.add("case")
+        if "mise a jour bios" in text or "prestation bios" in text:
+            roles.add("bios_update")
+        if "repartition gaming desequilibree" in text:
+            roles.update({"cpu", "motherboard", "ram", "cooler"})
+        if "alimentation surdimensionnee" in text:
+            roles.add("psu")
+        if "alternative non conforme a l usage gaming" in text:
+            roles.add("gpu")
+        if "variante amd invalide" in text or "variante intel invalide" in text:
+            roles.update({"cpu", "motherboard"})
+    return roles
+
+
+def _preserve_unaffected_roles(previous: dict, proposed: dict, candidates: list[dict], allowed_roles: set[str]) -> dict:
+    """Accept replacements only for roles implicated by deterministic errors."""
+    if not previous or not allowed_roles:
+        return proposed
+    by_code = {row["code"]: row for row in candidates}
+    proposed_by_role: dict[str, list[dict]] = defaultdict(list)
+    for line in proposed.get("lines") or []:
+        row = by_code.get(line.get("code"))
+        if row and _role(row) in allowed_roles:
+            proposed_by_role[_role(row)].append(line)
+    merged: list[dict] = []
+    emitted_roles: set[str] = set()
+    for line in previous.get("lines") or []:
+        row = by_code.get(line.get("code"))
+        role = _role(row) if row else "other"
+        if role in allowed_roles:
+            if role not in emitted_roles:
+                merged.extend(proposed_by_role.get(role, []))
+                emitted_roles.add(role)
+        else:
+            merged.append(line)
+    for role in allowed_roles - emitted_roles:
+        merged.extend(proposed_by_role.get(role, []))
+    return {**proposed, "lines": merged}
 
 
 def _apply_required_services(selection: dict, candidates: list[dict], profile: dict) -> dict:
@@ -820,6 +973,9 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
         boards = [row for row in chosen if _role(row) == "motherboard"]
         if boards and _chipset(boards[0]):
             errors.append(f"Carte mère d'entrée de gamme {_chipset(boards[0]).upper()} non retenue pour un PC gaming neuf")
+        ram_error = _gaming_ram_error(chosen)
+        if ram_error:
+            errors.append(ram_error)
     if profile["pc"] and not profile["storage_exception"]:
         storage = [row for row in chosen if _role(row) == "storage"]
         if storage and not all(_is_nvme(row) for row in storage):
@@ -1193,6 +1349,7 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
             parent.append(merged)
     errors: list[str] = []
     previous: dict | None = None
+    previous_compatibility: list[dict] = []
     last_result: tuple[dict, list[dict], list[dict], list[str], int] | None = None
     telemetry = {"prompt_chars": 0, "prompt_tokens": 0, "completion_tokens": 0, "model_calls": 0}
     max_attempts = 1 + int(config.get("OLLAMA_CORRECTION_ATTEMPTS", 2))
@@ -1224,11 +1381,28 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
             "attempt": attempt, "errors": errors, "message": "La réponse de Qwen3 est reçue ; je contrôle les références et les quantités.", **telemetry,
         })
         try:
-            selection = _normalize_ai_output(data, candidates)
-            selection = _apply_required_services(selection, candidates, profile)
+            model_selection = _normalize_ai_output(data, candidates)
+            model_selection = _apply_required_services(model_selection, candidates, profile)
         except (ValueError, KeyError, TypeError) as exc:
             errors = [str(exc)]
             continue
+        allowed_roles = _correction_roles(errors, previous_compatibility) if previous else set()
+        selection = (
+            _preserve_unaffected_roles(previous, model_selection, candidates, allowed_roles)
+            if previous else model_selection
+        )
+        notify("selection", 72, {
+            "attempt": attempt,
+            "selected_references": _selection_references(selection, candidates),
+            "model_selected_references": _selection_references(model_selection, candidates),
+            "previous_selected_references": _selection_references(previous, candidates),
+            "reference_changes": _reference_changes(previous, selection, candidates),
+            "allowed_correction_roles": sorted(allowed_roles),
+            "message": (
+                "Je conserve les composants non concernés et trace les références avant/après correction."
+                if previous else "Je trace les références de la première sélection structurée."
+            ),
+        })
         notify("validation", 78, {
             "attempt": attempt,
             "message": "Je vérifie les compatibilités, les performances essentielles, le budget et la consommation électrique.",
@@ -1255,6 +1429,7 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
                 service_options,
             )
         previous = selection
+        previous_compatibility = list(compatibility)
         last_result = (selection, chosen, compatibility, list(errors), attempt)
         if errors:
             if attempt < max_attempts:

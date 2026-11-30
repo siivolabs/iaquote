@@ -67,3 +67,12 @@ class NormalizationDiagnostics(unittest.TestCase):
     def test_textorm_power_fallback_is_preserved(self):
         product = row("Textorm TX350+", "Alimentation PC", {"Puissance et Rendement": "Puissance 350 W"})
         self.assertEqual(psu_wattage(product), 350.0)
+
+    @diagnostic("NORM-012", "Hauteur GT120 extraite depuis Dimensions", "app.services.normalization.normalized_technical")
+    def test_gt120_height_inside_dimensions_text(self):
+        product = row(
+            "Fox Spirit Cold Snap GT120",
+            "Ventilateur processeur",
+            {"Dimensions": "Hauteur (ventilateur inclus) 150 mm"},
+        )
+        self.assertEqual(normalized_technical(product).get("cooler_height_mm"), 150.0)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from app.services.pricing import calculate
-from app.services.proposals import _commercially_allowed, _request_profile
+from app.services.proposals import _commercially_allowed, _gaming_ram_error, _request_profile
 
 from .support import diagnostic, row
 
@@ -54,3 +54,10 @@ class CommercialDiagnostics(unittest.TestCase):
     def test_total_is_not_truncated_to_budget(self):
         finance = calculate([{"sale_price_ttc": 899, "purchase_price_ht": 500, "quantity": 1, "article_type": "hardware"}])
         self.assertEqual(finance["total_ttc"], 899.0)
+
+    @diagnostic("COMM-008", "16 Go minimum pour un PC gaming neuf", "app.services.proposals._gaming_ram_error")
+    def test_gaming_ram_floor(self):
+        eight = row("Kingston DDR4 8 Go", "Mémoire PC", {"Capacité": "8 Go"}, quantity=1)
+        sixteen = row("Kingsman DDR4 16 Go", "Mémoire PC", {"Capacité": "16 Go"}, quantity=1)
+        self.assertIsNotNone(_gaming_ram_error([eight]))
+        self.assertIsNone(_gaming_ram_error([sixteen]))

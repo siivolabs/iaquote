@@ -33,3 +33,8 @@ class ClassificationDiagnostics(unittest.TestCase):
     def test_processor_role_stays_stable(self):
         product = row("AMD Ryzen 5 5500 Wraith Stealth", "Processeur", {"cooler_included": True})
         self.assertEqual(_role(product), "cpu")
+
+    @diagnostic("CLS-006", "Une carte microSD reste du stockage", "app.services.proposals._role")
+    def test_micro_sd_is_not_ram(self):
+        product = row("Kingston Canvas Select Plus 128 Go microSDXC", "Mémoire", {"capacity_gb": 128})
+        self.assertEqual(_role(product), "storage")

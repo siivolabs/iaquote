@@ -1,15 +1,26 @@
-# IAQuote 0.4.11.1
+# IAQuote 0.4.11.2
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.11.1 conserve la qualification traçable de la v0.4.11 et simplifie la politique de refroidissement CPU lorsque les fabricants ne publient pas de capacité thermique comparable.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.11.2 fiabilise la mémoire et les dimensions des ventirads, verrouille les composants étrangers à une correction ciblée et trace les références de chaque tentative.
 
-## Correction V0.4.11.1
+## Correction V0.4.11.2
+
+- les cartes microSD/SDHC/SDXC classées dans la catégorie générique « Mémoire » sont reconnues comme stockage, jamais comme RAM ;
+- une configuration gaming neuve doit contenir au moins 16 Go de RAM au total ; deux modules de 8 Go restent valides ;
+- les références de 16 Go et plus sont favorisées dans la présélection gaming, sans masquer les modules de 8 Go utilisables par paire ;
+- la hauteur du Fox Spirit GT120 est extraite depuis la valeur enrichie `Dimensions: Hauteur (ventilateur inclus) 150 mm` ;
+- lors d'une correction, seules les familles responsables des erreurs déterministes peuvent changer ; par exemple, une alimentation insuffisante ne peut plus remplacer la RAM ;
+- chaque tentative journalise les références proposées par Qwen3, les références effectivement conservées, les rôles modifiables et les ajouts/suppressions ;
+- aucune réponse complète ni raisonnement interne du modèle n'est conservé ;
+- le référentiel contient désormais 43 diagnostics déterministes.
+
+## Correction V0.4.11.1 conservée
 
 - le moteur ne signale plus systématiquement une capacité thermique inconnue lorsque le ventirad ne publie aucun indice comparable ;
 - une capacité ou recommandation constructeur explicite reste contrôlée et peut toujours produire une incompatibilité bloquante ;
 - le socket et l'encombrement restent les contrôles mécaniques prioritaires ;
 - Qwen3 arbitre ensuite selon le processeur, l'usage, le silence recherché et le budget, sans inventer de puissance de dissipation ;
 - la réparation déterministe préfère un refroidisseur dont la compatibilité physique est documentée avant de comparer les prix ;
-- le référentiel contient désormais 40 diagnostics déterministes, dont un contrôle dédié à cette politique.
+- le contrôle dédié à la politique thermique reste actif.
 
 ## Nouveautés V0.4.11 conservées
 
@@ -25,7 +36,7 @@ IAQuote est une application locale de préparation de propositions commerciales.
 
 ## Référentiel de diagnostics conservé de V0.4.10
 
-- 40 diagnostics déterministes couvrent la classification, la normalisation, les compatibilités, les contraintes commerciales et les prestations ;
+- 43 diagnostics déterministes couvrent la classification, la normalisation, les compatibilités, les contraintes commerciales et les prestations ;
 - l'écran **Diagnostics** permet de lancer toute la suite ou une seule catégorie, puis d'afficher les résultats et erreurs détaillés avec la version testée ;
 - la ligne de commande `python -m app.diagnostics --pretty` exécute le même référentiel ;
 - chaque catégorie s'exécute dans un processus enfant limité à une suite prédéfinie ; SQLite et le réseau sont interdits pendant le test, donc aucune écriture de production et aucun appel Ollama ne sont possibles ;
@@ -84,7 +95,7 @@ IAQuote est une application locale de préparation de propositions commerciales.
 - budget cible prioritaire mais non bloquant ; tout dépassement est chiffré et présenté au vendeur ;
 - préférence NVIDIA légère pour le jeu, jamais transformée en interdiction d'une meilleure solution AMD ;
 - validation sur les fiches complètes conservées dans SQLite : stock, fonctions requises, marque, budget et compatibilités ;
-- corrections ciblées : Qwen3 conserve les choix valides et remplace seulement les composants responsables ;
+- corrections ciblées : IAQuote verrouille désormais les composants non responsables avant de valider la réponse corrigée de Qwen3 ;
 - le dernier résultat structuré exploitable est conservé après les corrections, avec un état honnête ; une indisponibilité Ollama avant toute réponse exploitable reste un échec explicite.
 
 ## Mesures et diagnostic
@@ -96,7 +107,7 @@ Chaque génération conserve dans `generation_runs_v4` :
 - les tokens d'entrée et de sortie réellement rapportés par Ollama ;
 - le nombre d'appels au modèle, la durée et la raison d'échec.
 
-Le schéma 9 ajoute uniquement `generation_events_v4`. Chaque événement contient l'étape, la progression, le niveau, un message lisible, des détails techniques JSON et son horodatage. Les quatre compteurs Ollama restent dans `generation_runs_v4`.
+Le schéma 9 ajoute uniquement `generation_events_v4`. Chaque événement contient l'étape, la progression, le niveau, un message lisible, des détails techniques JSON et son horodatage. En V0.4.11.2, ces détails existants enregistrent aussi les références avant/après correction et les rôles autorisés, sans migration de schéma. Les quatre compteurs Ollama restent dans `generation_runs_v4`.
 
 ## Compatibilité
 
@@ -127,12 +138,12 @@ Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre d
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.11.1`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.11.2`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.11.1"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.11.2"}`.
 
 ## Développement
 

@@ -1,5 +1,16 @@
 # Journal des versions
 
+## 0.4.11.2 — Mémoire gaming et corrections ciblées verrouillées
+
+- Distinction explicite des cartes microSD/SDHC/SDXC et de la RAM malgré la catégorie générique « Mémoire ».
+- Minimum vérifiable de 16 Go de RAM pour un PC gaming neuf, avec prise en charge de plusieurs modules.
+- Priorité de présélection accordée aux références de 16 Go et plus.
+- Extraction de la hauteur d'un ventirad depuis une valeur textuelle composée telle que `Dimensions: Hauteur (ventilateur inclus) 150 mm`.
+- Fusion déterministe des corrections : seules les familles impliquées par les erreurs peuvent être remplacées.
+- Traçabilité des références proposées et conservées à chaque tentative dans `generation_events_v4`, sans journaliser la réponse complète ni le raisonnement du modèle.
+- Ajout des diagnostics `CLS-006`, `NORM-012` et `COMM-008`, plus cinq tests ciblés de non-régression.
+- Schéma SQLite 10, volume, identifiants, catalogue source et enrichissements inchangés.
+
 ## 0.4.11.1 — Politique de refroidissement simplifiée
 
 - Suppression de l'avertissement systématique lorsque la capacité thermique d'un ventirad n'est pas publiée.

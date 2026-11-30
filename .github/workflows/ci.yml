@@ -31,4 +31,4 @@ jobs:
           push: ${{ github.event_name == 'push' }}
           tags: |
             ghcr.io/siivolabs/iaquote:latest
-            ghcr.io/siivolabs/iaquote:0.4.11.1
+            ghcr.io/siivolabs/iaquote:0.4.11.2

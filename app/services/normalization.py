@@ -263,6 +263,19 @@ def normalized_technical(row) -> dict:
     if max_gpu is not None:
         result["max_gpu_length_mm"] = max_gpu
     cooler_height = _number(pick("height mm", "cooler height mm", "hauteur ventirad"))
+    if cooler_height is None:
+        # Real cooler sheets often collapse dimensions into one textual value,
+        # e.g. ``Dimensions: Hauteur (ventilateur inclus) 150 mm``. Restrict
+        # this fallback to an explicit height label so fan diameter or package
+        # dimensions cannot silently become the cooler height.
+        for dimension in pick_all("dimensions", "dimension"):
+            match = re.search(
+                r"\bhauteur(?:\s+(?:ventilateur|ventirad|cpu|inclus|avec)){0,4}\s*[:x-]?\s*(\d+(?:[.,]\d+)?)\s*mm\b",
+                normalize_key(str(dimension)),
+            )
+            if match:
+                cooler_height = _number(match.group(1))
+                break
     if cooler_height is not None:
         result["cooler_height_mm"] = cooler_height
     max_cooler = _number(pick(
