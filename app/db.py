@@ -76,6 +76,9 @@ CREATE TABLE IF NOT EXISTS products (
   qualification_confidence REAL,
   qualification_source_hash TEXT,
   qualified_at TEXT,
+  functional_family TEXT,
+  identification_status TEXT NOT NULL DEFAULT 'unidentified',
+  identification_source TEXT,
   knowledge_text TEXT NOT NULL DEFAULT '',
   image_url TEXT,
   active INTEGER NOT NULL DEFAULT 1,
@@ -172,6 +175,7 @@ CREATE TABLE IF NOT EXISTS qualification_runs (
   review_items INTEGER NOT NULL DEFAULT 0,
   insufficient_items INTEGER NOT NULL DEFAULT 0,
   not_applicable_items INTEGER NOT NULL DEFAULT 0,
+  identified_items INTEGER NOT NULL DEFAULT 0,
   error_items INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -225,7 +229,8 @@ def init_database(path: str) -> None:
             "technical_json TEXT NOT NULL DEFAULT '{}'", "manual_technical_json TEXT NOT NULL DEFAULT '{}'",
             "normalized_technical_json TEXT NOT NULL DEFAULT '{}'", "qualification_status TEXT NOT NULL DEFAULT 'unqualified'",
             "qualification_issues_json TEXT NOT NULL DEFAULT '[]'", "qualification_confidence REAL",
-            "qualification_source_hash TEXT", "qualified_at TEXT",
+            "qualification_source_hash TEXT", "qualified_at TEXT", "functional_family TEXT",
+            "identification_status TEXT NOT NULL DEFAULT 'unidentified'", "identification_source TEXT",
             "knowledge_text TEXT NOT NULL DEFAULT ''", "image_url TEXT", "active INTEGER NOT NULL DEFAULT 1",
             "type_manually_set INTEGER NOT NULL DEFAULT 0", "created_at TEXT", "updated_at TEXT",
         ]
@@ -239,6 +244,7 @@ def init_database(path: str) -> None:
         ):
             _add_column(con, "generation_runs_v4", definition)
         _add_column(con, "qualification_runs", "not_applicable_items INTEGER NOT NULL DEFAULT 0")
+        _add_column(con, "qualification_runs", "identified_items INTEGER NOT NULL DEFAULT 0")
         con.execute("CREATE INDEX IF NOT EXISTS idx_products_active ON products(active,commercial_status)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_products_qualification ON products(active,qualification_status)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_proposals_quote ON proposals_v4(quote_id)")
@@ -248,7 +254,8 @@ def init_database(path: str) -> None:
         con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(9,?)", (utcnow(),))
         con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(10,?)", (utcnow(),))
         con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(11,?)", (utcnow(),))
-        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version','11')")
+        con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(12,?)", (utcnow(),))
+        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version','12')")
 
 
 def health(path: str) -> str:

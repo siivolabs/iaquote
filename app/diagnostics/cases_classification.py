@@ -3,6 +3,8 @@ from __future__ import annotations
 import unittest
 
 from app.services.compatibility import cooling_kind
+from app.services.classification import identify_product
+from app.services.qualification import qualify_product
 from app.services.proposals import _role, functional_family
 
 from .support import diagnostic, row
@@ -53,3 +55,28 @@ class ClassificationDiagnostics(unittest.TestCase):
     def test_power_adapter_is_accessory(self):
         product = row("Nedis Adaptateur d'alimentation Molex vers 2x SATA", "Alimentation", {"interface": "SATA"})
         self.assertEqual(_role(product), "accessory")
+
+    @diagnostic("CLS-010", "Un câble HDMI est identifié sans grille PC", "app.services.classification.identify_product")
+    def test_hdmi_identity(self):
+        identity = identify_product(row("Adaptateur DisplayPort vers HDMI", "HDMI", {}))
+        self.assertEqual((identity.family, identity.technical_qualification), ("video_cable", False))
+
+    @diagnostic("CLS-011", "Un accessoire connu n'est pas déclaré insuffisant", "app.services.qualification.qualify_product")
+    def test_known_accessory_is_identified(self):
+        result = qualify_product(row("ASUS ROG Throne II Core", "Autres accessoires jeu", {}))
+        self.assertEqual(result.status, "identified")
+
+    @diagnostic("CLS-012", "Le stockage externe garde une famille distincte", "app.services.classification.identify_product")
+    def test_external_storage_not_system_disk(self):
+        product = row("Kingston XS2000 1 To", "Disque dur externe", {"capacity": "1 To"})
+        self.assertEqual(identify_product(product).family, "external_storage")
+
+    @diagnostic("CLS-013", "Une catégorie vide exploite une désignation explicite", "app.services.classification.identify_product")
+    def test_blank_category_designation_fallback(self):
+        identity = identify_product(row("AMD Ryzen 5 5500", "", {"socket": "AM4"}))
+        self.assertEqual((identity.family, identity.source), ("cpu", "designation"))
+
+    @diagnostic("CLS-014", "Un article réellement inconnu reste à compléter", "app.services.qualification.qualify_product")
+    def test_unknown_product_never_gets_arbitrary_family(self):
+        result = qualify_product(row("Article sans indication exploitable", "", {}))
+        self.assertEqual((result.role, result.status), ("unknown", "needs_review"))

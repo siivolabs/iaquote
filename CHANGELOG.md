@@ -1,5 +1,16 @@
 # Journal des versions
 
+## 0.4.11.4 — Identification commerciale universelle
+
+- Référentiel category-first couvrant les 75 catégories non vides du catalogue observé, indépendant du moteur de devis.
+- Nouvel état `identified` pour les produits correctement reconnus qui ne nécessitent aucune grille technique PC.
+- `needs_review` réservé aux catégories réellement inconnues et aux données indispensables manquantes.
+- Résolution déterministe des catégories vides par désignation et de la catégorie ambiguë `Alimentation`.
+- Stockages amovible et externe exclus de la présélection du disque système.
+- Migration additive vers le schéma 12 avec famille, statut/source d'identification et compteur `identified_items`.
+- 51 diagnostics isolés et tests de couverture du référentiel complet.
+- Version, santé, paquet Python et tag de publication mis à jour vers `0.4.11.4`.
+
 ## 0.4.11.3 — Qualification par famille fonctionnelle
 
 - Classification hiérarchique de la RAM, du stockage amovible, du stockage externe, des alimentations complètes et des accessoires d'alimentation.

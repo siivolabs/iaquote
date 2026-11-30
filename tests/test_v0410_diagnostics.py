@@ -9,10 +9,10 @@ from app.diagnostics.runner import baseline_summary, run_diagnostics
 
 
 def test_all_embedded_diagnostics_are_baseline_aware_and_isolated():
-    result = run_diagnostics(version="0.4.11.3")
+    result = run_diagnostics(version="0.4.11.4")
     assert result["ok"] is True
-    assert result["total"] == 46
-    assert result["counts"]["passed"] == 35
+    assert result["total"] == 51
+    assert result["counts"]["passed"] == 40
     assert result["counts"]["fixed"] == 11
     assert result["counts"]["known_defect"] == 0
     assert result["counts"]["failed"] == 0
@@ -22,7 +22,7 @@ def test_all_embedded_diagnostics_are_baseline_aware_and_isolated():
 
 
 def test_single_category_execution_is_whitelisted():
-    result = run_diagnostics("classification", version="0.4.11.3")
+    result = run_diagnostics("classification", version="0.4.11.4")
     assert result["scope"] == "classification"
     assert len(result["categories"]) == 1
     assert result["categories"][0]["category"] == "classification"
@@ -47,7 +47,7 @@ def test_diagnostic_pages_and_api(app):
     response = client.post("/api/admin/diagnostics", json={"category": "classification"})
     assert response.status_code == 200
     payload = response.get_json()
-    assert payload["version"] == "0.4.11.3"
+    assert payload["version"] == "0.4.11.4"
     assert payload["counts"]["fixed"] == 2
     assert payload["counts"]["known_defect"] == 0
     assert payload["counts"]["failed"] == 0
@@ -56,7 +56,7 @@ def test_diagnostic_pages_and_api(app):
 def test_diagnostics_do_not_modify_the_application_database(app):
     database = Path(app.config["DATABASE_PATH"])
     before = database.read_bytes()
-    result = run_diagnostics("services", version="0.4.11.3")
+    result = run_diagnostics("services", version="0.4.11.4")
     after = database.read_bytes()
     assert result["ok"] is True
     assert after == before

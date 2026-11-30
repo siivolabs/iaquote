@@ -89,7 +89,7 @@ def _run_category(category: str, timeout: float) -> dict:
     return payload
 
 
-def run_diagnostics(category: str | None = None, *, version: str = "0.4.11.3", timeout: float = 15.0) -> dict:
+def run_diagnostics(category: str | None = None, *, version: str = "0.4.11.4", timeout: float = 15.0) -> dict:
     if category and category not in CATEGORIES:
         raise ValueError(f"Catégorie inconnue : {category}")
     selected = [category] if category else list(CATEGORIES)

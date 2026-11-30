@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-"""Persist a traceable canonical view without altering enriched source data."""
+"""Persist category-first identity and a traceable canonical technical view."""
 
 import hashlib
 import json
 from dataclasses import dataclass
 
 from ..db import utcnow
+from .classification import ProductIdentity, identify_product
 from .normalization import normalized_technical
 
 
@@ -18,6 +19,8 @@ class Qualification:
     issues: list[dict]
     source_hash: str
     role: str
+    identification_status: str
+    identification_source: str
 
 
 def _as_dict(value) -> dict:
@@ -49,6 +52,9 @@ def qualification_source_hash(row) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+# Only PC families with actual cross-component checks have mandatory technical
+# groups.  Other products can be fully identified without pretending they need
+# a PC-component compatibility grid.
 _REQUIRED_ANY = {
     "cpu": (("socket", "sockets"), ("tdp_w", "cooler_included")),
     "motherboard": (("socket", "sockets"), ("memory_type", "memory_types")),
@@ -62,43 +68,27 @@ _REQUIRED_ANY = {
     "cooler": (("socket", "sockets", "cooling_capacity_w", "cooler_height_mm"),),
 }
 
-_NON_APPLICABLE_ROLES = {"accessory", "power_accessory"}
-
 _ROLE_ALLOWED_FIELDS = {
+    "cpu": {"socket", "sockets", "tdp_w", "cooler_included", "integrated_graphics", "cpu_generation", "memory_type", "memory_types"},
+    "motherboard": {"socket", "sockets", "memory_type", "memory_types", "chipset", "storage_interface", "nvme"},
     "ram": {"memory_type", "memory_types", "memory_form_factor", "capacity_gb"},
     "storage": {"storage_interface", "nvme", "capacity_gb", "length_mm", "thickness_mm"},
     "removable_storage": {"capacity_gb"},
-    "external_storage": {"storage_interface", "nvme", "capacity_gb", "length_mm", "thickness_mm"},
-    "power_accessory": {"power_connectors", "pcie_connectors"},
+    "external_storage": {"capacity_gb", "storage_interface", "length_mm", "thickness_mm"},
+    "gpu": {"length_mm", "thickness_mm", "power_w", "recommended_psu_w", "power_connectors", "pcie_connectors"},
+    "psu": {"wattage_w", "power_connectors", "pcie_connectors"},
+    "case": {"max_gpu_length_mm", "max_cpu_cooler_height_mm"},
+    "cooler": {"socket", "sockets", "cooling_capacity_w", "cooler_height_mm"},
 }
 
 
-def _primary_role(data: dict) -> str:
-    # Delayed import avoids a normalization/proposal import cycle.
-    from .proposals import _role, functional_family
+def _role_appropriate_normalized(data: dict, identity: ProductIdentity, normalized: dict) -> dict:
+    """Remove automatic canonical fields that do not describe this family.
 
-    try:
-        role = _role(data)
-        family = functional_family(data)
-        if role == "storage" and family in {"removable_storage", "external_storage", "storage"}:
-            return family
-        if role == "accessory" and family == "power_accessory":
-            return family
-        return role
-    except Exception:
-        return str(data.get("article_type") or "other")
-
-
-def _role_appropriate_normalized(data: dict, role: str, normalized: dict) -> dict:
-    """Remove automatic fields that do not describe the article's function.
-
-    The enriched source is never rewritten. Canonical values explicitly
-    supplied by a seller remain preserved even when they fall outside the
-    automatic family allow-list.
+    The enriched source is never rewritten. Canonical values explicitly supplied
+    by a seller remain preserved, including for families without a PC grid.
     """
-    allowed = _ROLE_ALLOWED_FIELDS.get(role)
-    if allowed is None:
-        return normalized
+    allowed = _ROLE_ALLOWED_FIELDS.get(identity.family, set())
     manual_only = {
         **data,
         "technical_json": "{}",
@@ -114,9 +104,10 @@ def _role_appropriate_normalized(data: dict, role: str, normalized: dict) -> dic
 
 def qualify_product(row) -> Qualification:
     data = _row_dict(row)
-    role = _primary_role(data)
+    identity = identify_product(data)
+    role = identity.family
     normalized = normalized_technical({**data, "normalized_technical_json": "{}"})
-    normalized = _role_appropriate_normalized(data, role, normalized)
+    normalized = _role_appropriate_normalized(data, identity, normalized)
     manual = _as_dict(data.get("manual_technical_json"))
     issues: list[dict] = []
 
@@ -133,13 +124,19 @@ def qualify_product(row) -> Qualification:
             "message": "Plusieurs générations de mémoire sont présentes ; une validation vendeur est nécessaire.",
         })
 
-    if str(data.get("article_type") or "hardware") in {"service", "software", "pack"} or role in _NON_APPLICABLE_ROLES:
-        status, confidence = "not_applicable", 1.0
-    elif not normalized:
-        status, confidence = "insufficient", 0.0
+    if not identity.identified:
+        status, confidence = "needs_review", 0.0
         issues.append({
-            "severity": "warning", "code": "insufficient_data",
-            "message": "Aucune caractéristique canonique fiable n'a pu être extraite.",
+            "severity": "warning", "code": "unidentified_product",
+            "message": "Catégorie inconnue et désignation insuffisante pour identifier la nature commerciale.",
+        })
+    elif not identity.technical_qualification:
+        status, confidence = "identified", 1.0
+    elif not normalized:
+        status, confidence = "needs_review", 0.3
+        issues.append({
+            "severity": "warning", "code": "missing_technical_data",
+            "message": "Article identifié, mais aucune caractéristique requise pour les contrôles techniques n'a pu être extraite.",
         })
     else:
         missing_groups = []
@@ -149,7 +146,7 @@ def qualify_product(row) -> Qualification:
         if missing_groups:
             issues.append({
                 "severity": "warning", "code": "missing_role_fields",
-                "message": "Informations utiles manquantes pour %s : %s." % (role, ", ".join(missing_groups)),
+                "message": "Informations techniques utiles manquantes pour %s : %s." % (role, ", ".join(missing_groups)),
             })
         status = "needs_review" if issues else "qualified"
         confidence = 0.6 if issues else 1.0
@@ -161,6 +158,8 @@ def qualify_product(row) -> Qualification:
         issues=issues,
         source_hash=qualification_source_hash(data),
         role=role,
+        identification_status="identified" if identity.identified else "unidentified",
+        identification_source=identity.source,
     )
 
 
@@ -172,7 +171,8 @@ def persist_qualification(con, code: str) -> Qualification:
     con.execute(
         """UPDATE products
            SET normalized_technical_json=?,qualification_status=?,qualification_issues_json=?,
-               qualification_confidence=?,qualification_source_hash=?,qualified_at=?
+               qualification_confidence=?,qualification_source_hash=?,qualified_at=?,
+               functional_family=?,identification_status=?,identification_source=?
            WHERE code=?""",
         (
             json.dumps(result.normalized, ensure_ascii=False, sort_keys=True),
@@ -181,6 +181,9 @@ def persist_qualification(con, code: str) -> Qualification:
             result.confidence,
             result.source_hash,
             utcnow(),
+            result.role,
+            result.identification_status,
+            result.identification_source,
             code,
         ),
     )
@@ -190,9 +193,9 @@ def persist_qualification(con, code: str) -> Qualification:
 def qualify_catalog(con, *, only_unqualified: bool = False) -> dict:
     now = utcnow()
     con.execute(
-        """INSERT INTO qualification_runs(status,total_items,qualified_items,review_items,
+        """INSERT INTO qualification_runs(status,total_items,identified_items,qualified_items,review_items,
                                            insufficient_items,not_applicable_items,error_items,created_at,updated_at)
-           VALUES('running',0,0,0,0,0,0,?,?)""",
+           VALUES('running',0,0,0,0,0,0,0,?,?)""",
         (now, now),
     )
     run_id = int(con.execute("SELECT last_insert_rowid()").fetchone()[0])
@@ -200,7 +203,10 @@ def qualify_catalog(con, *, only_unqualified: bool = False) -> dict:
     if only_unqualified:
         query += " AND COALESCE(qualification_status,'unqualified')='unqualified'"
     codes = [row[0] for row in con.execute(query + " ORDER BY code")]
-    counts = {"qualified": 0, "needs_review": 0, "insufficient": 0, "not_applicable": 0, "error": 0}
+    counts = {
+        "identified": 0, "qualified": 0, "needs_review": 0,
+        "insufficient": 0, "not_applicable": 0, "error": 0,
+    }
     for code in codes:
         try:
             result = persist_qualification(con, code)
@@ -213,9 +219,12 @@ def qualify_catalog(con, *, only_unqualified: bool = False) -> dict:
                 (json.dumps([{"severity": "error", "code": "qualification_error", "message": str(exc)[:500]}], ensure_ascii=False), utcnow(), code),
             )
     con.execute(
-        """UPDATE qualification_runs SET status='completed',total_items=?,qualified_items=?,
+        """UPDATE qualification_runs SET status='completed',total_items=?,identified_items=?,qualified_items=?,
                review_items=?,insufficient_items=?,not_applicable_items=?,error_items=?,updated_at=? WHERE id=?""",
-        (len(codes), counts["qualified"], counts["needs_review"], counts["insufficient"], counts["not_applicable"], counts["error"], utcnow(), run_id),
+        (
+            len(codes), counts["identified"], counts["qualified"], counts["needs_review"],
+            counts["insufficient"], counts["not_applicable"], counts["error"], utcnow(), run_id,
+        ),
     )
     return {"run_id": run_id, "total": len(codes), **counts}
 
@@ -225,8 +234,11 @@ def qualification_stats(con) -> dict:
         """SELECT COALESCE(qualification_status,'unqualified') AS status,COUNT(*) AS count
            FROM products WHERE active=1 GROUP BY COALESCE(qualification_status,'unqualified')"""
     ).fetchall()
-    result = {"qualified": 0, "needs_review": 0, "insufficient": 0, "not_applicable": 0, "error": 0, "unqualified": 0}
+    result = {
+        "identified": 0, "qualified": 0, "needs_review": 0,
+        "insufficient": 0, "not_applicable": 0, "error": 0, "unqualified": 0,
+    }
     for row in rows:
         result[row["status"]] = int(row["count"])
-    result["total"] = sum(result.values())
+    result["total"] = sum(value for key, value in result.items() if key != "total")
     return result

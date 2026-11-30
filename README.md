@@ -1,17 +1,23 @@
-# IAQuote 0.4.11.3
+# IAQuote 0.4.11.4
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.11.3 applique une qualification propre à chaque famille fonctionnelle et distingue les articles pour lesquels aucun contrôle technique n'est applicable.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.11.4 sépare l'identification commerciale universelle, la qualification technique et la compatibilité des devis.
 
-## Correction V0.4.11.3
+## Correction V0.4.11.4
 
-- la catégorie commerciale prime pour distinguer RAM, stockage amovible, stockage externe, alimentation complète et accessoire d'alimentation ;
-- une mémoire PC Kingston est qualifiée comme RAM, sans exigence d'interface NVMe ;
-- une carte mémoire est contrôlée comme stockage amovible et un disque externe comme stockage externe, sans appliquer la grille d'un SSD interne ;
-- un adaptateur Molex/SATA est classé comme accessoire et ne doit plus publier d'avertissement de puissance PSU ;
-- les champs canoniques automatiques hors contexte sont retirés lors de la requalification, tandis que le JSON source et les corrections manuelles restent intacts ;
-- le nouvel état `not_applicable` distingue les accessoires, services, logiciels et packs des fiches réellement insuffisantes ;
-- le schéma 11 ajoute uniquement le compteur `qualification_runs.not_applicable_items` ;
-- le référentiel contient désormais 46 diagnostics déterministes.
+- un référentiel indépendant du moteur de devis couvre les 75 catégories non vides observées dans le catalogue importé ;
+- la catégorie CSV identifie d'abord le produit, la désignation ne servant qu'aux catégories vides, futures ou ambiguës ;
+- les articles hors assemblage PC deviennent `identified` sans fausse exigence technique ;
+- seules les familles disposant d'un contrôle utile peuvent devenir `qualified` ou `needs_review` ;
+- le stockage amovible et externe reste distinct du stockage interne et n'est pas proposé comme disque système ;
+- les états historiques `insufficient` et `not_applicable` sont remplacés lors d'une requalification complète ;
+- le schéma 12 ajoute trois colonnes d'identification sur `products` et un compteur de lot, sans réécrire les données ;
+- le référentiel contient désormais 51 diagnostics déterministes.
+
+## Correction V0.4.11.3 conservée
+
+- distinction de la RAM, du stockage interne, amovible et externe ;
+- distinction des alimentations complètes et accessoires d'alimentation ;
+- suppression des champs canoniques automatiques hors contexte sans réécriture des JSON source.
 
 ## Correction V0.4.11.2
 
@@ -37,17 +43,17 @@ IAQuote est une application locale de préparation de propositions commerciales.
 
 - les 11 défauts historiques du référentiel v0.4.9 passent à l'état **corrigé** ;
 - le catalogue conserve séparément le JSON enrichi original, les corrections manuelles prioritaires et le JSON normalisé ;
-- chaque article reçoit un état `qualified`, `needs_review`, `insufficient`, `not_applicable` ou `error`, une confiance, une liste d'anomalies, une empreinte de source et une date de traitement ;
+- chaque article reçoit un état `identified`, `qualified`, `needs_review` ou `error` (les anciens états restent lisibles jusqu’à requalification), une confiance, une liste d'anomalies, une empreinte de source et une date de traitement ;
 - **Administration → Qualification du catalogue** traite les articles existants sans accès Internet et présente les contrôles à effectuer ;
 - la même qualification est rejouée après une modification vendeur ou un nouvel enrichissement ;
 - l'enrichissement dispose à nouveau d'un bouton de lancement et reste fail-closed : une requête JSON à la fois, hôtes autorisés, arrêt sur refus réseau ;
 - la navigation principale contient uniquement **Nouveau devis** et **Catalogue** ; les fonctions secondaires sont regroupées sous **Administration** ;
 - les diagnostics sont exportables en JSON ou CSV ;
-- les migrations vers les schémas 10 et 11 sont strictement additives et ne modifient ni les identifiants ni le volume Docker.
+- les migrations vers les schémas 10, 11 et 12 sont strictement additives et ne modifient ni les identifiants ni le volume Docker.
 
 ## Référentiel de diagnostics conservé de V0.4.10
 
-- 46 diagnostics déterministes couvrent la classification, la normalisation, les compatibilités, les contraintes commerciales et les prestations ;
+- 51 diagnostics déterministes couvrent la classification, la normalisation, les compatibilités, les contraintes commerciales et les prestations ;
 - l'écran **Diagnostics** permet de lancer toute la suite ou une seule catégorie, puis d'afficher les résultats et erreurs détaillés avec la version testée ;
 - la ligne de commande `python -m app.diagnostics --pretty` exécute le même référentiel ;
 - chaque catégorie s'exécute dans un processus enfant limité à une suite prédéfinie ; SQLite et le réseau sont interdits pendant le test, donc aucune écriture de production et aucun appel Ollama ne sont possibles ;
@@ -126,7 +132,7 @@ Le schéma 9 ajoute uniquement `generation_events_v4`. Chaque événement contie
 - données, identifiants et séquences SQLite historiques conservés ;
 - schéma V0.4 historique (`client_name`, `constraints_text`, propositions liées à la demande) et schéma compact pris en charge ;
 - aucune base SQLite incluse dans le dépôt ou l'archive ;
-- schéma 11 additif et initialisation idempotente ; aucune table historique n'est reconstruite.
+- schéma 12 additif et initialisation idempotente ; aucune table historique n'est reconstruite.
 
 ## Variables de génération
 
@@ -149,12 +155,12 @@ Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre d
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.11.3`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.11.4`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.11.3"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.11.4"}`.
 
 ## Développement
 

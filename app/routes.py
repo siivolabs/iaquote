@@ -162,19 +162,20 @@ def qualification():
             result = qualify_catalog(con, only_unqualified=_checkbox(request.form.get("only_unqualified")))
             con.commit()
             flash(
-                f"Qualification terminée : {result['qualified']} qualifiés, "
-                f"{result['needs_review']} à contrôler, {result['insufficient']} insuffisants.",
+                f"Qualification terminée : {result['identified']} identifiés, "
+                f"{result['qualified']} qualifiés techniquement, {result['needs_review']} à compléter.",
                 "success",
             )
             return redirect(url_for("main.qualification"))
         stats = qualification_stats(con)
         items = con.execute(
-            """SELECT code,designation,category,qualification_status,qualification_confidence,
+            """SELECT code,designation,category,functional_family,identification_source,
+                       qualification_status,qualification_confidence,
                       qualification_issues_json,qualified_at
                FROM products WHERE active=1
                ORDER BY CASE COALESCE(qualification_status,'unqualified')
-                   WHEN 'error' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'insufficient' THEN 2
-                    WHEN 'unqualified' THEN 3 WHEN 'not_applicable' THEN 4 ELSE 5 END,designation LIMIT 300"""
+                    WHEN 'error' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'unqualified' THEN 2
+                    WHEN 'qualified' THEN 3 WHEN 'identified' THEN 4 ELSE 5 END,designation LIMIT 300"""
         ).fetchall()
         rows = []
         for item in items:

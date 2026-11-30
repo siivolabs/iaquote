@@ -11,8 +11,8 @@ from app.services.qualification import persist_qualification, qualify_catalog, q
 
 
 def test_v0411_fixes_all_v049_known_defects():
-    result = run_diagnostics(version="0.4.11.3")
-    assert result["total"] == 46
+    result = run_diagnostics(version="0.4.11.4")
+    assert result["total"] == 51
     assert result["counts"]["fixed"] == 11
     assert result["counts"]["known_defect"] == 0
     assert result["counts"]["failed"] == 0
@@ -38,8 +38,8 @@ def test_catalogue_qualification_persists_separate_traceable_json(app):
     assert row["qualified_at"]
     assert run["status"] == "completed"
     assert run["total_items"] == result["total"]
-    assert run["not_applicable_items"] == result["not_applicable"]
-    assert result["not_applicable"] >= 1
+    assert run["identified_items"] == result["identified"]
+    assert result["identified"] >= 1
 
 
 def test_manual_value_wins_and_product_save_requalifies(app):
@@ -99,14 +99,14 @@ def test_v04113_uses_family_specific_qualification_rules():
     assert external.normalized["capacity_gb"] == 1000.0
 
 
-def test_v04113_power_adapter_is_not_a_psu_and_is_not_applicable():
+def test_v04114_power_adapter_is_not_a_psu_and_is_identified():
     adapter = qualify_product(_catalogue_row(
         "Nedis Adaptateur d'alimentation Molex vers 2x SATA",
         "Alimentation",
         {"Interface": "SATA"},
     ))
     assert adapter.role == "power_accessory"
-    assert adapter.status == "not_applicable"
+    assert adapter.status == "identified"
     assert adapter.confidence == 1.0
     assert adapter.normalized == {}
     assert adapter.issues == []

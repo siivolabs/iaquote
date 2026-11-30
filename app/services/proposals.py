@@ -7,6 +7,7 @@ from collections import defaultdict
 from typing import Callable
 
 from .catalog import effective_technical, normalize_key
+from .classification import functional_family as identify_functional_family
 from .compatibility import (
     bios_update_required,
     check as check_compatibility,
@@ -176,31 +177,8 @@ def _is_removable_memory(row: dict) -> bool:
 
 
 def functional_family(row: dict) -> str | None:
-    """Return the article's concrete family for qualification purposes.
-
-    ``_role`` deliberately keeps the broad roles required by the proposal
-    engine. Qualification needs a finer distinction: an external SSD and a
-    memory card are storage products, but neither should be checked as an
-    internal NVMe drive. Likewise, a Molex/SATA adapter is not a complete PSU.
-    Category remains the strongest signal and designation only refines it.
-    """
-    category = normalize_key(str(row.get("category") or ""))
-    designation = normalize_key(str(row.get("designation") or row.get("designation_snapshot") or ""))
-    identity = f" {category} {designation} "
-    if MEMORY_CARD_RE.search(identity):
-        return "removable_storage"
-    if EXTERNAL_STORAGE_RE.search(identity):
-        return "external_storage"
-    if POWER_ACCESSORY_RE.search(identity):
-        return "power_accessory"
-    category_role = _role_from_tokens(category, CATEGORY_ROLE_TOKENS)
-    if category_role == "ram":
-        return "ram"
-    if category_role == "storage":
-        return "storage"
-    if category_role == "psu":
-        return "psu"
-    return None
+    """Compatibility wrapper around the category-first identity registry."""
+    return identify_functional_family(row)
 
 
 def _role(row: dict) -> str:
@@ -219,31 +197,31 @@ def _role(row: dict) -> str:
     if manual:
         return manual
     family = functional_family(row)
-    if family == "power_accessory":
-        return "accessory"
-    if family in {"removable_storage", "external_storage", "storage"}:
-        return "storage"
-    if family in {"ram", "psu"}:
-        return family
-    # Some real catalogue cards use the generic category "Mémoire". Their
-    # designation is nevertheless explicit (microSD/SDXC/etc.). Handle that
-    # unambiguous storage identity before the generic RAM category token.
-    if _is_removable_memory(row):
-        return "storage"
+    family_roles = {
+        "cpu": "cpu", "motherboard": "motherboard", "ram": "ram",
+        "storage": "storage", "removable_storage": "storage", "external_storage": "storage",
+        "gpu": "gpu", "psu": "psu", "case": "case", "cooler": "cooler",
+        "case_fan": "case_fan", "os_software": "os",
+    }
+    if family in family_roles:
+        return family_roles[family]
+    # Preserve deterministic service roles and older catalogues whose imported
+    # category is less precise than the production CSV.
     category = _role_from_tokens(row.get("category"), CATEGORY_ROLE_TOKENS)
-    if category:
-        return category
     designation = _role_from_tokens(
         row.get("designation") or row.get("designation_snapshot"),
         DESIGNATION_ROLE_TOKENS,
     )
-    if designation:
-        return designation
+    for inferred in (category, designation):
+        if inferred in SERVICE_ROLES or inferred in {"os", "cooler", "case_fan"}:
+            return inferred
     cooling = cooling_kind(row)
     if cooling == "case_fan":
         return "case_fan"
     if cooling == "cpu_cooler":
         return "cooler"
+    if family:
+        return "accessory"
     return str(row.get("article_type") or "other")
 
 
@@ -384,6 +362,8 @@ def _commercially_allowed(row: dict, profile: dict) -> bool:
     if profile["gaming"] and role == "motherboard" and _chipset(row):
         return False
     if profile["pc"] and role == "storage" and not profile["storage_exception"]:
+        if functional_family(row) != "storage":
+            return False
         return _is_nvme(row)
     if profile["pc"] and role == "ram" and memory_form_factor(row) == "sodimm":
         return False

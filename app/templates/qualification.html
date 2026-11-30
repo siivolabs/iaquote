@@ -3,9 +3,9 @@
 {% block content %}
 <section class="page-head inline">
   <div>
-    <span class="eyebrow">ADMINISTRATION · DONNÉES TECHNIQUES</span>
+    <span class="eyebrow">ADMINISTRATION · IDENTIFICATION ET DONNÉES TECHNIQUES</span>
     <h1>Qualification du catalogue</h1>
-    <p>Structure les enrichissements déjà enregistrés, conserve les JSON d'origine et signale les informations ambiguës au lieu de les inventer.</p>
+    <p>Identifie d'abord chaque article depuis sa catégorie importée, puis contrôle uniquement les caractéristiques nécessaires à sa famille. Les JSON d'origine restent intacts.</p>
   </div>
   <form method="post" class="qualification-runner">
     <label class="checkline"><input type="checkbox" name="only_unqualified" value="1"> Uniquement les articles non traités</label>
@@ -14,35 +14,41 @@
 </section>
 
 <section class="diagnostic-overview qualification-overview">
-  <article class="card"><span class="badge success">Qualifiés</span><b>{{ stats.qualified }}</b><small>Données canoniques exploitables</small></article>
-  <article class="card"><span class="badge warning">À contrôler</span><b>{{ stats.needs_review }}</b><small>Ambiguïté ou champ utile absent</small></article>
-  <article class="card"><span class="badge">Insuffisants</span><b>{{ stats.insufficient }}</b><small>Aucune donnée fiable extraite</small></article>
-  <article class="card"><span class="badge">Non applicables</span><b>{{ stats.not_applicable }}</b><small>Accessoires et services sans grille technique</small></article>
+  <article class="card"><span class="badge">Identifiés</span><b>{{ stats.identified }}</b><small>Nature commerciale connue, sans grille PC requise</small></article>
+  <article class="card"><span class="badge success">Qualifiés techniquement</span><b>{{ stats.qualified }}</b><small>Données requises pour les contrôles disponibles</small></article>
+  <article class="card"><span class="badge warning">À compléter</span><b>{{ stats.needs_review }}</b><small>Identification inconnue ou donnée réellement utile absente</small></article>
   <article class="card"><span class="badge error">Erreurs</span><b>{{ stats.error }}</b><small>Échec de traitement explicite</small></article>
   <article class="card"><span class="badge">Non traités</span><b>{{ stats.unqualified }}</b><small>Qualification non encore lancée</small></article>
 </section>
 
+{% if stats.insufficient or stats.not_applicable %}
+<section class="card run-summary">
+  <p><b>États hérités à recalculer :</b> {{ stats.insufficient }} insuffisants et {{ stats.not_applicable }} non applicables. Une qualification complète les remplacera par les nouveaux états.</p>
+</section>
+{% endif %}
+
 {% if last_run %}
 <section class="card run-summary">
   <div class="card-head"><div><span class="eyebrow">DERNIÈRE EXÉCUTION</span><h2>Lot n° {{ last_run.id }}</h2></div><span class="badge {{ 'success' if last_run.status=='completed' else 'warning' }}">{{ last_run.status }}</span></div>
-  <p>{{ last_run.total_items }} articles · {{ last_run.qualified_items }} qualifiés · {{ last_run.review_items }} à contrôler · {{ last_run.insufficient_items }} insuffisants · {{ last_run.not_applicable_items }} non applicables · {{ last_run.error_items }} erreurs.</p>
+  <p>{{ last_run.total_items }} articles · {{ last_run.identified_items }} identifiés · {{ last_run.qualified_items }} qualifiés techniquement · {{ last_run.review_items }} à compléter · {{ last_run.error_items }} erreurs.</p>
 </section>
 {% endif %}
 
 <section class="card table-wrap">
   <div class="card-head"><div><span class="eyebrow">RÉSULTATS</span><h2>État article par article</h2></div><span class="badge">{{ stats.total }} actifs</span></div>
   <table>
-    <thead><tr><th>Référence</th><th>Article</th><th>État</th><th>Confiance</th><th>Contrôle</th><th></th></tr></thead>
+    <thead><tr><th>Référence</th><th>Article</th><th>Famille</th><th>État</th><th>Confiance</th><th>Contrôle</th><th></th></tr></thead>
     <tbody>{% for p in items %}
       <tr>
         <td><code>{{ p.code }}</code></td>
-        <td><b>{{ p.designation }}</b><small>{{ p.category }}</small></td>
-        <td><span class="badge {{ 'success' if p.qualification_status=='qualified' else 'error' if p.qualification_status=='error' else 'warning' if p.qualification_status=='needs_review' else '' }}">{{ {'qualified':'Qualifié','needs_review':'À contrôler','insufficient':'Insuffisant','not_applicable':'Non applicable','error':'Erreur','unqualified':'Non traité'}.get(p.qualification_status or 'unqualified', p.qualification_status) }}</span></td>
+        <td><b>{{ p.designation }}</b><small>{{ p.category or 'Sans catégorie' }}</small></td>
+        <td><code>{{ p.functional_family or 'unknown' }}</code><small>{{ p.identification_source or '' }}</small></td>
+        <td><span class="badge {{ 'success' if p.qualification_status=='qualified' else 'error' if p.qualification_status=='error' else 'warning' if p.qualification_status=='needs_review' else '' }}">{{ {'identified':'Identifié','qualified':'Qualifié techniquement','needs_review':'À compléter','insufficient':'Insuffisant (hérité)','not_applicable':'Non applicable (hérité)','error':'Erreur','unqualified':'Non traité'}.get(p.qualification_status or 'unqualified', p.qualification_status) }}</span></td>
         <td>{{ ('%.0f'|format((p.qualification_confidence or 0)*100)) }} %</td>
         <td>{% if p.issues %}{{ p.issues[0].message }}{% else %}<span class="okline">Aucune anomalie détectée</span>{% endif %}</td>
         <td><a href="{{ url_for('main.product_edit', code=p.code) }}">Contrôler</a></td>
       </tr>
-    {% else %}<tr><td colspan="6" class="empty">Aucun article.</td></tr>{% endfor %}</tbody>
+    {% else %}<tr><td colspan="7" class="empty">Aucun article.</td></tr>{% endfor %}</tbody>
   </table>
 </section>
 {% endblock %}
