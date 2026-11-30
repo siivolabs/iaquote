@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 0.4.5 — Compatibilités, valeur d'usage et suivi temps réel
+
+- Refus des modules SO-DIMM dans une tour de bureau et contrôle explicite du format mémoire.
+- Séparation des ventilateurs de boîtier et des refroidissements CPU ; contrôle du socket d'un ventirad et de la présence d'un refroidissement fourni avec le processeur.
+- Validation différentielle des performances GPU : une alternative gaming ne peut plus sacrifier fortement l'usage principal pour réduire le prix.
+- Positionnement du boîtier selon l'usage et correction des surcoûts bureautiques sans bénéfice justifié.
+- Lecture récursive des consommations CPU/GPU, prise en charge d'alias supplémentaires et détection de la puissance PSU dans les désignations.
+- Trois états vendeur explicites : validée, à vérifier et invalide.
+- Progression réelle en langage courant et journal technique consultable pendant les générations principales et alternatives.
+- Migration additive vers le schéma 9 avec `generation_events_v4`, sans modification des tables ni identifiants historiques.
+- Version, santé, package Python et tag Docker mis à jour vers `0.4.5` ; volume et identité Docker inchangés.
+
 ## 0.4.4 — Alternatives réelles et cohérence commerciale
 
 - La marque demandée par une variante AMD/Intel prend désormais priorité sur la contrainte de la proposition source.

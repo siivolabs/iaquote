@@ -1,4 +1,25 @@
 document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('[data-log-toggle]').forEach(toggle => toggle.addEventListener('click', () => {
+    const log = document.getElementById(toggle.dataset.logTarget);
+    if (!log) return;
+    log.classList.toggle('hidden');
+    toggle.textContent = log.classList.contains('hidden') ? 'Afficher les détails techniques' : 'Masquer les détails techniques';
+  }));
+  function renderTechnicalLog(data, targetId) {
+    const target = document.getElementById(targetId);
+    if (!target || !Array.isArray(data.events)) return;
+    target.textContent = data.events.map(event => {
+      const time = event.created_at ? new Date(event.created_at).toLocaleTimeString('fr-FR') : '--:--:--';
+      const detail = event.detail || {};
+      const metrics = [];
+      if (detail.candidate_count) metrics.push(`${detail.candidate_count} candidats`);
+      if (detail.attempt) metrics.push(`tentative ${detail.attempt}`);
+      if (detail.prompt_tokens) metrics.push(`${detail.prompt_tokens} tokens entrée`);
+      if (detail.completion_tokens) metrics.push(`${detail.completion_tokens} tokens sortie`);
+      return `[${time}] ${String(event.level || 'info').toUpperCase()} · ${event.stage} · ${event.progress} %\n${event.message}${metrics.length ? `\n${metrics.join(' · ')}` : ''}`;
+    }).join('\n\n');
+    target.scrollTop = target.scrollHeight;
+  }
   const form = document.querySelector('#generation-form');
   if (form) form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -21,8 +42,9 @@ document.addEventListener('DOMContentLoaded', () => {
       document.querySelector('#progress-title').textContent = names[data.stage] || data.stage;
       document.querySelector('#progress-percent').textContent = `${data.progress} %`; document.querySelector('#progress-bar').style.width=`${data.progress}%`;
       const tokens = data.prompt_tokens ? ` · ${data.prompt_tokens} tokens d’entrée mesurés` : '';
-      document.querySelector('#progress-detail').textContent = data.stage === 'correction' ? `Tentative de correction ${data.attempts || ''} : seuls les choix problématiques sont réexaminés${tokens}.` : data.candidate_count ? `${data.candidate_count} articles pertinents analysés${tokens}.` : 'Traitement en cours…';
-      if (data.status === 'completed') { document.querySelector('#progress-status').textContent='VALIDÉ'; document.querySelector('#progress-status').className='badge success'; location.assign(data.result_url); return; }
+      document.querySelector('#progress-detail').textContent = `${data.message || (data.stage === 'correction' ? `Tentative de correction ${data.attempts || ''} : seuls les choix problématiques sont réexaminés.` : data.candidate_count ? `${data.candidate_count} articles pertinents analysés.` : 'Traitement en cours…')}${tokens}`;
+      renderTechnicalLog(data, 'technical-log');
+      if (data.status === 'completed') { document.querySelector('#progress-status').textContent='TERMINÉ'; document.querySelector('#progress-status').className='badge success'; location.assign(data.result_url); return; }
       if (data.status === 'failed') { fail(data.error_message || 'La proposition n’a pas pu être fiabilisée.'); return; }
       setTimeout(() => poll(id), 900);
     } catch (error) { fail(error.message); }
@@ -36,10 +58,11 @@ document.addEventListener('DOMContentLoaded', () => {
   async function pollVariant(id,button,message){
     const response=await fetch(`/api/generations/${id}`,{cache:'no-store'});const data=await response.json();
     if(!response.ok)throw new Error(data.error||'Suivi de la variante indisponible.');
-    if(data.status==='completed'){message.textContent='Variante validée. Ouverture…';location.assign(data.result_url);return;}
+    renderTechnicalLog(data, 'variant-technical-log');
+    if(data.status==='completed'){message.textContent='Variante générée. Ouverture du niveau de validation…';location.assign(data.result_url);return;}
     if(data.status==='failed')throw new Error(data.error_message||'La variante n’a pas pu être validée.');
     const label={preparation:'préparation',analyse:'analyse',preselection:'présélection',generation:'génération',correction:'correction ciblée',validation:'validation',enregistrement:'enregistrement'}[data.stage]||data.stage;
-    message.textContent=`Variante en cours : ${label} (${data.progress} %).`;
+    message.textContent=data.message || `Variante en cours : ${label} (${data.progress} %).`;
     await new Promise(resolve=>setTimeout(resolve,900));return pollVariant(id,button,message);
   }
 });

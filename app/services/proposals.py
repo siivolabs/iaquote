@@ -7,7 +7,13 @@ from collections import defaultdict
 from typing import Callable
 
 from .catalog import effective_technical, normalize_key
-from .compatibility import check as check_compatibility, estimate_power
+from .compatibility import (
+    check as check_compatibility,
+    cooling_kind,
+    estimate_power,
+    memory_form_factor,
+    psu_wattage,
+)
 from .ollama import OllamaError, generate_json
 from .pricing import calculate
 from ..db import utcnow
@@ -24,6 +30,7 @@ ROLE_TOKENS = [
     ("ram", ("memoire", " ram ", "ddr4", "ddr5", "dimm")),
     ("storage", (" ssd ", "disque", "stockage", "nvme", "hdd")),
     ("psu", ("alimentation", "power supply", " psu ", "bloc alim")),
+    ("case_fan", ("ventilateur boitier", "ventilateur de boitier", "case fan", "chassis fan")),
     ("case", ("boitier", "chassis", "tour pc")),
     ("cooler", ("ventirad", "watercooling", "refroidissement", "cooler", " aio ")),
     ("os", (" windows ", "systeme exploitation", "licence os")),
@@ -50,6 +57,11 @@ ESSENTIAL_TECH_TERMS = {
 
 
 def _role(row: dict) -> str:
+    cooling = cooling_kind(row)
+    if cooling == "case_fan":
+        return "case_fan"
+    if cooling == "cpu_cooler":
+        return "cooler"
     text = f" {normalize_key(str(row.get('designation','')) + ' ' + str(row.get('category','')))} "
     for role, tokens in ROLE_TOKENS:
         if any(token in text for token in tokens):
@@ -132,6 +144,10 @@ def _commercially_allowed(row: dict, profile: dict) -> bool:
         return False
     if profile["pc"] and role == "storage" and not profile["storage_exception"]:
         return _is_nvme(row)
+    if profile["pc"] and role == "ram" and memory_form_factor(row) == "sodimm":
+        return False
+    if role == "cooler" and cooling_kind(row) == "case_fan":
+        return False
     return True
 
 
@@ -156,6 +172,18 @@ def _candidate_score(row: dict, profile: dict, budget: float | None) -> float:
     if profile["pc"] and role == "storage" and _is_nvme(row):
         score += 40
     price = float(row.get("sale_price_ttc") or row.get("price") or 0)
+    if profile["pc"] and role == "case":
+        if profile["gaming"]:
+            if any(token in haystack for token in ("airflow", "mesh", "verre trempe", "tempered glass", "rgb", "gaming", "ventilateurs inclus")):
+                score += 28
+            if any(token in haystack for token in ("bureautique", "office", "basic case")):
+                score -= 18
+        else:
+            # For office work, the case must remain functional and economical;
+            # money spent on appearance without a stated need has little value.
+            score += max(-35.0, (70.0 - price) * 0.9)
+            if any(token in haystack for token in ("rgb", "gaming", "verre trempe", "tempered glass")):
+                score -= 18
     if budget and price > budget:
         score -= 100
     if row.get("external_status") in {"verified", "found"}:
@@ -388,8 +416,12 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
         "priorites_usage": profile["priorities"],
         "principes_commerciaux": [
             "gaming neuf : Ryzen 5/Core 5 minimum et carte mere de gamme coherente",
+            "tour de bureau : RAM DIMM uniquement ; ne jamais confondre SO-DIMM et DIMM",
+            "un ventilateur de boitier ne remplace jamais un refroidissement CPU",
             "SSD NVMe par defaut sauf exception explicite",
             "alimentation ajustee a la consommation et aux pics, sans surdimensionnement injustifie",
+            "boitier choisi selon l'usage : economique et fonctionnel en bureautique, ventilation et finition valorisantes en gaming",
+            "une alternative preserve les performances essentielles, en particulier le GPU pour le jeu",
             "variante differente de la proposition source et conforme au changement demande",
         ],
         "reperes_budget_par_fonction": {
@@ -464,6 +496,46 @@ def _configuration_signature(rows: list[dict]) -> list[tuple[str, float]]:
     return sorted((_line_code(row), float(row.get("quantity") or 1)) for row in rows if _line_code(row))
 
 
+def _gpu_performance_rank(row: dict | None) -> float | None:
+    """Return a conservative relative tier for common consumer GPUs.
+
+    The value is used only to catch large, obvious regressions in alternatives
+    (for example RTX 3050 -> GT 1030). Unknown models are not guessed: the
+    resulting proposal is marked for manual verification instead.
+    """
+    if not row:
+        return None
+    text = _row_text(row)
+    known = {
+        "gt 1030": 10, "gtx 1050": 20, "gtx 1050 ti": 24,
+        "gtx 1650": 32, "rx 6400": 32, "gtx 1660": 42,
+        "rx 6500 xt": 42, "rtx 2060": 50, "rtx 3050": 52,
+        "rx 6600": 60, "rtx 3060": 64, "arc a750": 65,
+        "rtx 4060": 70, "rx 7600": 70, "rtx 3060 ti": 74,
+        "rtx 4060 ti": 79, "rtx 3070": 81, "rx 6700 xt": 82,
+        "rtx 4070": 94, "rx 7800 xt": 96, "rtx 4070 ti": 104,
+        "rtx 4080": 120, "rx 7900 xtx": 124, "rtx 4090": 145,
+        "rtx 5070": 108, "rtx 5080": 132, "rtx 5090": 165,
+    }
+    # Longest match first prevents RTX 3060 from swallowing RTX 3060 Ti.
+    for model, rank in sorted(known.items(), key=lambda item: -len(item[0])):
+        if model in text:
+            return float(rank)
+    return None
+
+
+def _case_features(row: dict) -> set[str]:
+    text = _row_text(row)
+    signals = {
+        "airflow": ("airflow", "mesh", "maille", "facade perforee"),
+        "included_fans": ("ventilateurs inclus", "ventilateur inclus", "fans included"),
+        "quiet": ("silencieux", "insonorise", "silent"),
+        "compact": ("compact", "mini tour", "small form factor"),
+        "finish": ("verre trempe", "tempered glass", "rgb", "gaming"),
+    }
+    return {name for name, tokens in signals.items() if any(token in text for token in tokens)}
+
+
 def _validate_selection(con, selection: dict, candidates: list[dict], needs: str, budget: float | None, constraints: str, budget_tolerance: float = 150.0, variant: str = "main", parent: list[dict] | None = None) -> tuple[list[str], list[dict], list[dict]]:
     by_code = {row["code"]: row for row in candidates}
     normalized, _ = _remove_pack_duplicates(con, selection["lines"])
@@ -480,6 +552,7 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
             errors.append(f"Article indisponible : {copy['code']}")
     profile = _request_profile(needs, constraints, variant)
     roles = {_role(row) for row in chosen}
+    comparison_warnings: list[dict] = []
     for role in profile["required_roles"]:
         if role not in roles:
             errors.append(f"Composant indispensable manquant : {role}")
@@ -498,6 +571,27 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
         storage = [row for row in chosen if _role(row) == "storage"]
         if storage and not all(_is_nvme(row) for row in storage):
             errors.append("Stockage non conforme : un SSD NVMe est requis par défaut")
+    if profile["pc"]:
+        ram = [row for row in chosen if _role(row) == "ram"]
+        if any(memory_form_factor(row) == "sodimm" for row in ram):
+            errors.append("Format mémoire non conforme : une tour de bureau exige de la DIMM, pas de la SO-DIMM portable")
+        selected_case = next((row for row in chosen if _role(row) == "case"), None)
+        if selected_case and not profile["gaming"]:
+            selected_price = _price(selected_case)
+            cheaper = [
+                row for row in candidates
+                if _role(row) == "case" and row["code"] != selected_case["code"]
+                and _price(row) <= selected_price - 30
+            ]
+            commercial_text = normalize_key(" ".join(selection.get("arguments") or []))
+            justified = any(token in commercial_text for token in ("boitier", "silenc", "compact", "connect", "finition", "esthet"))
+            if cheaper and not justified and not (_case_features(selected_case) & {"quiet", "compact"}):
+                best = min(cheaper, key=_price)
+                errors.append(
+                    "Boîtier bureautique mal positionné : "
+                    f"{selected_price:.2f} € sélectionnés alors que {best['designation']} à {_price(best):.2f} € "
+                    "est disponible sans bénéfice bureautique justifié"
+                )
 
     if parent:
         if _configuration_signature(chosen) == _configuration_signature(parent):
@@ -513,6 +607,25 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
             source_other_brand = (variant == "intel" and re.search(r"\bamd\b|\bryzen\b", source_text)) or (variant == "amd" and re.search(r"\bintel\b|\bcore\b", source_text))
             if source_other_brand and parent_boards and chosen_boards and _line_code(parent_boards[0]) == _line_code(chosen_boards[0]):
                 errors.append(f"Variante {variant.upper()} invalide : la plateforme/carte mère source n'a pas été adaptée")
+        if profile["gaming"]:
+            source_gpu = next((row for row in parent if _role(row) == "gpu"), None)
+            chosen_gpu = next((row for row in chosen if _role(row) == "gpu"), None)
+            if source_gpu and chosen_gpu and _line_code(source_gpu) != _line_code(chosen_gpu):
+                source_rank = _gpu_performance_rank(source_gpu)
+                chosen_rank = _gpu_performance_rank(chosen_gpu)
+                minimum_ratio = 0.75 if variant == "economic" else 0.90
+                if source_rank is not None and chosen_rank is not None and chosen_rank < source_rank * minimum_ratio:
+                    errors.append(
+                        "Alternative non conforme à l'usage gaming : la carte graphique "
+                        f"{chosen_gpu.get('designation')} dégrade excessivement les performances par rapport à "
+                        f"{source_gpu.get('designation')}"
+                    )
+                elif source_rank is None or chosen_rank is None:
+                    comparison_warnings.append({
+                        "severity": "warning",
+                        "rule": "alternative_gpu_performance",
+                        "message": "Performances GPU de l'alternative non comparables automatiquement : validation vendeur requise avant présentation au client.",
+                    })
     finance = calculate(chosen)
     if budget is not None:
         target = float(budget)
@@ -527,18 +640,19 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
                     "un argument doit expliquer le bénéfice client précis."
                 )
     compatibility = check_compatibility(chosen, _role)
+    compatibility.extend(comparison_warnings)
     errors.extend(issue["message"] for issue in compatibility if issue["severity"] == "error")
     psus = [row for row in chosen if _role(row) == "psu"]
     power = estimate_power(chosen, _role)
     if psus and power["required_psu_w"]:
         selected_psu = psus[0]
-        selected_w = _number_from_row(selected_psu, "wattage", "power_w", "puissance_w")
+        selected_w = psu_wattage(selected_psu)
         if selected_w:
             alternatives = []
             for row in candidates:
                 if _role(row) != "psu" or row["code"] == selected_psu["code"]:
                     continue
-                watts = _number_from_row(row, "wattage", "power_w", "puissance_w")
+                watts = psu_wattage(row)
                 if watts and power["required_psu_w"] <= watts < selected_w and _price(row) <= _price(selected_psu):
                     alternatives.append((watts, row))
             commercial_text = normalize_key(" ".join(selection.get("arguments") or []))
@@ -673,7 +787,7 @@ def create_quote(con, customer_name: str, needs: str, budget: float | None, cons
 def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budget: float | None, constraints: str, variant: str = "main", parent_id: int | None = None, progress: Callable[[str, int, dict], None] | None = None, request_id: int | None = None) -> tuple[int, dict]:
     started = time.monotonic()
     notify = progress or (lambda stage, pct, meta: None)
-    notify("analyse", 12, {})
+    notify("analyse", 12, {"message": "J'analyse les besoins du client, l'usage principal et les contraintes."})
     candidates = _candidate_rows(
         con, needs, budget, constraints,
         int(config.get("GENERATION_CANDIDATES_PER_ROLE", 6)),
@@ -686,7 +800,10 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
     missing_pool = [role for role in profile["required_roles"] if not any(_role(row) == role for row in candidates)]
     if missing_pool:
         raise ValueError("Le catalogue disponible ne contient pas les composants requis : " + ", ".join(missing_pool))
-    notify("preselection", 30, {"candidate_count": len(candidates)})
+    notify("preselection", 30, {
+        "candidate_count": len(candidates),
+        "message": f"Je compare {len(candidates)} articles disponibles après élimination des choix inadaptés.",
+    })
     parent = None
     if parent_id:
         parent = []
@@ -703,7 +820,13 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
     telemetry = {"prompt_chars": 0, "prompt_tokens": 0, "completion_tokens": 0, "model_calls": 0}
     max_attempts = 1 + int(config.get("OLLAMA_CORRECTION_ATTEMPTS", 2))
     for attempt in range(1, max_attempts + 1):
-        notify("generation" if attempt == 1 else "correction", 35 + min(attempt, 3) * 15, {"attempt": attempt, "errors": errors})
+        stage = "generation" if attempt == 1 else "correction"
+        message = (
+            "Qwen3 construit une première configuration à partir de la présélection."
+            if attempt == 1 else
+            f"Je corrige uniquement les choix problématiques détectés (tentative {attempt})."
+        )
+        notify(stage, 35 + min(attempt, 3) * 15, {"attempt": attempt, "errors": errors, "message": message})
         prompt = _prompt(
             needs, budget, constraints, candidates, variant, parent, errors, previous,
             float(config.get("GENERATION_BUDGET_TOLERANCE", 150)),
@@ -711,16 +834,16 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
         )
         telemetry["prompt_chars"] += len(prompt)
         telemetry["model_calls"] += 1
-        notify("generation" if attempt == 1 else "correction", 45 + min(attempt, 3) * 10, {
-            "attempt": attempt, "errors": errors, **telemetry,
+        notify(stage, 45 + min(attempt, 3) * 10, {
+            "attempt": attempt, "errors": errors, "message": "J'attends la réponse structurée de Qwen3.", **telemetry,
         })
         data = generate_json(config, SYSTEM_PROMPT, prompt)
         model_meta = data.get("_ollama_meta") if isinstance(data, dict) else None
         if isinstance(model_meta, dict):
             telemetry["prompt_tokens"] += int(model_meta.get("prompt_tokens") or 0)
             telemetry["completion_tokens"] += int(model_meta.get("completion_tokens") or 0)
-        notify("generation" if attempt == 1 else "correction", 50 + min(attempt, 3) * 10, {
-            "attempt": attempt, "errors": errors, **telemetry,
+        notify(stage, 50 + min(attempt, 3) * 10, {
+            "attempt": attempt, "errors": errors, "message": "La réponse de Qwen3 est reçue ; je contrôle les références et les quantités.", **telemetry,
         })
         try:
             selection = _normalize_ai_output(data, candidates)
@@ -728,7 +851,10 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
             errors = [str(exc)]
             continue
         previous = selection
-        notify("validation", 78, {"attempt": attempt})
+        notify("validation", 78, {
+            "attempt": attempt,
+            "message": "Je vérifie les compatibilités, les performances essentielles, le budget et la consommation électrique.",
+        })
         errors, chosen, compatibility = _validate_selection(
             con, selection, candidates, needs, budget, constraints,
             float(config.get("GENERATION_BUDGET_TOLERANCE", 150)),
@@ -739,14 +865,17 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
             if attempt < max_attempts:
                 continue
             raise ValueError("Proposition invalide après correction : " + " | ".join(errors))
-        notify("enregistrement", 92, {"attempt": attempt})
+        notify("enregistrement", 92, {
+            "attempt": attempt,
+            "message": "Les contrôles bloquants sont satisfaits ; j'enregistre la proposition et ses indicateurs.",
+        })
         relation_id = _proposal_relation_id(con, quote_id, request_id)
         proposal_id = _insert_proposal(con, relation_id, variant, parent_id, selection, chosen, compatibility, attempt)
         if quote_id is not None and "status" in _table_columns(con, "quotes"):
             con.execute("UPDATE quotes SET status='proposed' WHERE id=?", (quote_id,))
         _mark_request_completed(con, relation_id, proposal_id)
         result = {"proposal_id": proposal_id, "attempts": attempt, "candidate_count": len(candidates), "duration_ms": int((time.monotonic()-started)*1000), "validation_errors": [], "compatibility": compatibility, **telemetry}
-        notify("termine", 100, result)
+        notify("termine", 100, {**result, "message": "La proposition est prête. Son niveau de validation technique est affiché sur la fiche vendeur."})
         return proposal_id, result
     raise ValueError("Le modèle n'a produit aucune proposition exploitable après correction.")
 

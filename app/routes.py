@@ -141,10 +141,21 @@ def quote_new():
     return render_template("quote_form.html")
 
 
-def _insert_run(con, run_id: str, quote_id: int):
+def _insert_event(con, run_id: str, stage: str, progress: int, message: str, meta: dict | None = None, level: str = "info"):
+    detail = dict(meta or {})
+    detail.pop("message", None)
+    con.execute(
+        """INSERT INTO generation_events_v4(run_id,stage,progress,level,message,detail_json,created_at)
+           VALUES(?,?,?,?,?,?,?)""",
+        (run_id, stage, int(progress), level, message[:1000], json.dumps(detail, ensure_ascii=False), utcnow()),
+    )
+
+
+def _insert_run(con, run_id: str, quote_id: int | None):
     now = utcnow()
     con.execute("""INSERT INTO generation_runs_v4(id,quote_id,status,stage,progress,model,created_at,updated_at)
         VALUES(?,?, 'queued','preparation',2,?,?,?)""", (run_id, quote_id, current_app.config["OLLAMA_MODEL"], now, now))
+    _insert_event(con, run_id, "preparation", 2, "Je prépare la demande et le suivi de génération.")
 
 
 def _worker(app, run_id: str, quote_id: int | None, request_id: int, needs: str, budget: float | None, constraints: str, variant: str, parent_id: int | None):
@@ -153,6 +164,8 @@ def _worker(app, run_id: str, quote_id: int | None, request_id: int, needs: str,
         def progress(stage: str, pct: int, meta: dict):
             con.execute("""UPDATE generation_runs_v4 SET stage=?,progress=?,attempts=COALESCE(?,attempts),candidate_count=COALESCE(?,candidate_count),validation_errors_json=?,prompt_chars=COALESCE(?,prompt_chars),prompt_tokens=COALESCE(?,prompt_tokens),completion_tokens=COALESCE(?,completion_tokens),model_calls=COALESCE(?,model_calls),updated_at=? WHERE id=?""",
                 (stage, pct, meta.get("attempt"), meta.get("candidate_count"), json.dumps(meta.get("errors") or [], ensure_ascii=False), meta.get("prompt_chars"), meta.get("prompt_tokens"), meta.get("completion_tokens"), meta.get("model_calls"), utcnow(), run_id))
+            if meta.get("message"):
+                _insert_event(con, run_id, stage, pct, str(meta["message"]), meta)
             con.commit()
         try:
             proposal_id, result = generate_proposal(
@@ -168,6 +181,7 @@ def _worker(app, run_id: str, quote_id: int | None, request_id: int, needs: str,
             duration = getattr(exc, "duration_ms", None)
             con.execute("""UPDATE generation_runs_v4 SET status='failed',stage='echec',progress=100,error_type=?,error_message=?,duration_ms=COALESCE(?,duration_ms),updated_at=? WHERE id=?""",
                 (kind, str(exc)[:2000], duration, utcnow(), run_id))
+            _insert_event(con, run_id, "echec", 100, str(exc)[:1000], {"error_type": kind}, level="error")
             con.commit()
         finally:
             con.close()
@@ -211,6 +225,16 @@ def generation_status(run_id: str):
             abort(404)
         data = dict(row)
         data["validation_errors"] = json.loads(data.pop("validation_errors_json") or "[]")
+        events = []
+        for event in con.execute(
+            "SELECT id,stage,progress,level,message,detail_json,created_at FROM generation_events_v4 WHERE run_id=? ORDER BY id LIMIT 100",
+            (run_id,),
+        ):
+            item = dict(event)
+            item["detail"] = json.loads(item.pop("detail_json") or "{}")
+            events.append(item)
+        data["events"] = events
+        data["message"] = events[-1]["message"] if events else "Traitement en cours…"
         if data.get("proposal_id"):
             data["result_url"] = url_for("main.proposal_seller", proposal_id=data["proposal_id"])
         return jsonify(data)

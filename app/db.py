@@ -181,6 +181,17 @@ CREATE TABLE IF NOT EXISTS generation_runs_v4 (
   FOREIGN KEY(quote_id) REFERENCES quotes(id),
   FOREIGN KEY(proposal_id) REFERENCES proposals_v4(id)
 );
+CREATE TABLE IF NOT EXISTS generation_events_v4 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  progress INTEGER NOT NULL DEFAULT 0,
+  level TEXT NOT NULL DEFAULT 'info',
+  message TEXT NOT NULL,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(run_id) REFERENCES generation_runs_v4(id) ON DELETE CASCADE
+);
 """
 
 
@@ -209,8 +220,10 @@ def init_database(path: str) -> None:
         con.execute("CREATE INDEX IF NOT EXISTS idx_products_active ON products(active,commercial_status)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_proposals_quote ON proposals_v4(quote_id)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_generation_created ON generation_runs_v4(created_at)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_generation_events_run ON generation_events_v4(run_id,id)")
         con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(8,?)", (utcnow(),))
-        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version','8')")
+        con.execute("INSERT OR IGNORE INTO iaquote_schema_migrations(version,applied_at) VALUES(9,?)", (utcnow(),))
+        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version','9')")
 
 
 def health(path: str) -> str:

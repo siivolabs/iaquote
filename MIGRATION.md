@@ -1,17 +1,17 @@
-# Migration vers IAQuote 0.4.4
+# Migration vers IAQuote 0.4.5
 
 La migration est exécutée au démarrage dans une transaction. Elle ne supprime, ne renomme et ne reconstruit aucune table ou colonne.
 
-## Schéma 8
+## Schéma 9
 
-La V0.4.4 ne modifie pas le schéma SQLite. Elle conserve le schéma 8 introduit par la V0.4.3, dont les quatre compteurs de `generation_runs_v4` :
+La V0.4.5 conserve toutes les tables du schéma 8 et ajoute une seule table, `generation_events_v4`, pour le suivi en temps réel :
 
-- `prompt_chars` ;
-- `prompt_tokens` ;
-- `completion_tokens` ;
-- `model_calls`.
+- identifiant auto-incrémenté et référence vers `generation_runs_v4.id` ;
+- étape et pourcentage réel ;
+- niveau, message en langage courant et détails techniques JSON ;
+- horodatage UTC.
 
-L'ajout est idempotent. Les générations historiques restent valides et reçoivent simplement zéro pour les métriques qui n'étaient pas enregistrées.
+La création est additive et idempotente. Les générations historiques, leurs métriques du schéma 8 et toutes les propositions restent inchangées. Aucun événement artificiel n'est ajouté aux anciennes générations.
 
 Le mécanisme d'écriture adaptative de la V0.4.2 est conservé :
 
@@ -26,13 +26,13 @@ Aucune colonne `quote_id` n'est ajoutée à une table historique et aucune clé 
 
 ```bash
 docker run --rm --user 0:0 -v iaquote_iaquote_data:/data:ro \
-  -v "$PWD":/backup alpine sh -c 'cp /data/devisia.sqlite /backup/devisia-before-0.4.4.sqlite'
+  -v "$PWD":/backup alpine sh -c 'cp /data/devisia.sqlite /backup/devisia-before-0.4.5.sqlite'
 ```
 
 Déployer ensuite sans supprimer `iaquote_iaquote_data`.
 
-Les tests automatisés reconstruisent le schéma historique, préservent 279 articles et les identifiants existants, puis créent un nouveau devis et une proposition complète. Ils vérifient aussi la taille bornée du prompt compact, la tolérance budgétaire, les corrections ciblées et les compteurs Ollama.
+Les tests automatisés reconstruisent le schéma historique, préservent 279 articles et les identifiants existants, puis créent un nouveau devis et une proposition complète. Ils vérifient aussi DIMM/SO-DIMM, le refroidissement CPU, les pertes de performances GPU, le positionnement des boîtiers, le calcul électrique, les événements de progression et les compteurs Ollama.
 
 ## Retour arrière
 
-Arrêter 0.4.4 puis redéployer l'image 0.4.3. Aucune migration inverse n'est requise, car la V0.4.4 n'ajoute ni table ni colonne. Restaurer la sauvegarde uniquement si les données applicatives ont été modifiées après le déploiement et doivent elles aussi revenir à leur état antérieur.
+Arrêter 0.4.5 puis redéployer l'image 0.4.4. La table `generation_events_v4` est ignorée par la V0.4.4 et peut rester en place ; ne pas la supprimer pour éviter une opération destructive. Restaurer la sauvegarde uniquement si les données applicatives créées après le déploiement doivent elles aussi revenir à leur état antérieur.
