@@ -12,12 +12,12 @@ pytestmark = pytest.mark.skipif(importlib.util.find_spec("flask") is None, reaso
 def test_health(app):
     response=app.test_client().get('/api/health')
     assert response.status_code==200
-    assert response.get_json()=={"database":"ok","status":"ok","version":"0.4.9"}
+    assert response.get_json()=={"database":"ok","status":"ok","version":"0.4.10"}
 
 
 def test_pages_render(app):
     client=app.test_client()
-    for path in ['/', '/devis/nouveau', '/catalogue', '/enrichissement', '/historique']:
+    for path in ['/', '/devis/nouveau', '/catalogue', '/enrichissement', '/historique', '/admin/diagnostics']:
         response=client.get(path)
         assert response.status_code==200
         assert b'IAQuote' in response.data

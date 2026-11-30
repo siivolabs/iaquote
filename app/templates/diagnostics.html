@@ -1,0 +1,91 @@
+{% extends 'base.html' %}
+{% block title %}Diagnostics · IAQuote{% endblock %}
+{% block content %}
+<section class="page-head inline diagnostics-head">
+  <div>
+    <span class="eyebrow">ADMINISTRATION · TESTS ISOLÉS</span>
+    <h1>Diagnostics IAQuote v{{ config.VERSION }}</h1>
+    <p>Exécute les contrôles prédéfinis sans écriture SQLite, sans réseau et sans appel à Ollama. Les défauts historiques de la v{{ baseline.version }} restent visibles et ne sont jamais comptés comme des réussites.</p>
+  </div>
+  <form method="post" class="diagnostic-runner">
+    <label for="diagnostic-category">Périmètre</label>
+    <select id="diagnostic-category" name="category">
+      <option value="">Toutes les catégories</option>
+      {% for category in categories %}<option value="{{ category.key }}"{% if selected == category.key %} selected{% endif %}>{{ category.label }}</option>{% endfor %}
+    </select>
+    <button class="button primary" type="submit">Lancer les tests</button>
+  </form>
+</section>
+
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+
+<section class="diagnostic-overview">
+  <article class="card"><span class="badge">Version testée</span><b>v{{ config.VERSION }}</b><small>Référence des défauts : v{{ baseline.version }}</small></article>
+  <article class="card"><span class="badge warning">Défauts connus</span><b>{{ baseline.known_defects }}</b><small>Documentés, non corrigés en v{{ config.VERSION }}</small></article>
+  <article class="card"><span class="badge success">Isolation</span><b>3 protections</b><small>SQLite · réseau · IA bloqués dans le processus de test</small></article>
+</section>
+
+{% if result %}
+<section class="card diagnostic-summary">
+  <div class="card-head">
+    <div><span class="eyebrow">DERNIÈRE EXÉCUTION</span><h2>{{ result.total }} tests en {{ '%.0f'|format(result.duration_ms) }} ms</h2></div>
+    <span class="badge {{ 'success' if result.ok else 'error' }}">{{ 'Aucune nouvelle régression' if result.ok else 'Régression détectée' }}</span>
+  </div>
+  <div class="diagnostic-counts">
+    <span><b>{{ result.counts.passed }}</b> réussis</span>
+    <span><b>{{ result.counts.known_defect }}</b> défauts connus</span>
+    <span><b>{{ result.counts.fixed }}</b> corrigés</span>
+    <span><b>{{ result.counts.failed + result.counts.error }}</b> nouvelles erreurs</span>
+  </div>
+</section>
+
+<section class="grid diagnostic-groups">
+{% for group in result.categories %}
+  <article class="card diagnostic-group">
+    <div class="card-head">
+      <div><span class="eyebrow">{{ group.category|upper }}</span><h2>{{ group.label }}</h2></div>
+      <span class="badge {{ 'success' if group.ok else 'error' }}">{{ group.counts.passed + group.counts.fixed }}/{{ group.total - group.counts.known_defect }} hors défauts connus</span>
+    </div>
+    <p class="muted">{{ group.description }}</p>
+    <div class="diagnostic-tests">
+    {% for test in group.tests %}
+      <details class="diagnostic-test {{ test.status }}"{% if test.status in ['failed','error'] %} open{% endif %}>
+        <summary>
+          <span class="test-state">{% if test.status == 'passed' %}✓{% elif test.status == 'fixed' %}↗{% elif test.status == 'known_defect' %}≋{% elif test.status == 'skipped' %}–{% else %}×{% endif %}</span>
+          <code>{{ test.id }}</code>
+          <b>{{ test.expected }}</b>
+          <small>{{ test.status|replace('_', ' ') }}</small>
+        </summary>
+        <div>
+          <p><strong>Composant :</strong> <code>{{ test.component }}</code></p>
+          {% if test.baseline %}<p><strong>Référence v{{ group.baseline_version }} :</strong> {{ test.baseline.title }} — observé : {{ test.baseline.observed }}.</p>{% endif %}
+          {% if test.detail %}<pre>{{ test.detail }}</pre>{% endif %}
+          <p class="hint">Durée : {{ '%.2f'|format(test.duration_ms) }} ms</p>
+        </div>
+      </details>
+    {% endfor %}
+    </div>
+  </article>
+{% endfor %}
+</section>
+{% else %}
+<section class="grid diagnostic-catalog">
+  {% for category in categories %}
+  <article class="card">
+    <span class="eyebrow">{{ category.key|upper }}</span>
+    <h2>{{ category.label }}</h2>
+    <p class="muted">{{ category.description }}</p>
+    <span class="badge warning">{{ baseline.by_category[category.key] }} défaut(s) v{{ baseline.version }}</span>
+  </article>
+  {% endfor %}
+</section>
+
+<section class="card baseline-list">
+  <div class="card-head"><div><span class="eyebrow">ÉTAT DE RÉFÉRENCE</span><h2>Défauts existants de la v{{ baseline.version }}</h2></div></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ID</th><th>Défaut</th><th>Attendu</th><th>Observé</th><th>Composant</th></tr></thead>
+    <tbody>{% for item in baseline['items'] %}<tr><td><code>{{ item.id }}</code></td><td>{{ item.title }}</td><td>{{ item.expected }}</td><td>{{ item.observed }}</td><td><code>{{ item.component }}</code></td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+{% endblock %}

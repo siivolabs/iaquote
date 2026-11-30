@@ -1,8 +1,18 @@
-# IAQuote 0.4.9
+# IAQuote 0.4.10
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.9 transforme la validation en aide à la décision : une proposition exploitable reste toujours consultable, même lorsque le budget est dépassé ou que certains contrôles demeurent en erreur.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.10 ajoute un référentiel automatisé et un centre de diagnostics, sans modifier le comportement fonctionnel de la v0.4.9.
 
-## Nouveautés V0.4.9
+## Nouveautés V0.4.10
+
+- 39 diagnostics déterministes couvrent la classification, la normalisation, les compatibilités, les contraintes commerciales et les prestations ;
+- l'écran **Diagnostics** permet de lancer toute la suite ou une seule catégorie, puis d'afficher les résultats et erreurs détaillés avec la version testée ;
+- la ligne de commande `python -m app.diagnostics --pretty` exécute le même référentiel ;
+- chaque catégorie s'exécute dans un processus enfant limité à une suite prédéfinie ; SQLite et le réseau sont interdits pendant le test, donc aucune écriture de production et aucun appel Ollama ne sont possibles ;
+- les 11 défauts présents dans le code v0.4.9 sont figés dans `BASELINE_V049.md` et affichés comme **défauts connus**, jamais comme réussites ;
+- une réussite future d'un test historiquement défaillant est signalée comme **corrigée**, tandis qu'un nouvel échec est signalé comme régression ;
+- aucune correction fonctionnelle : moteur, règles commerciales, prestations, schéma SQLite, Docker, Ollama et écrans existants restent inchangés.
+
+## Fonctionnalités V0.4.9 conservées
 
 - le budget redevient une **cible non bloquante** : il n'existe plus de plafond à 150 € ; un dépassement est affiché comme avertissement vendeur ;
 - lorsque le budget demandé est irréaliste, Qwen3 doit préserver la complétude et la qualité technique minimale, puis proposer la configuration cohérente la moins chère du catalogue ;
@@ -92,12 +102,12 @@ Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre d
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.9`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.10`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.9"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.10"}`.
 
 ## Développement
 
@@ -106,5 +116,6 @@ python -m venv .venv
 . .venv/bin/activate
 pip install -e '.[test]'
 pytest
+python -m app.diagnostics --pretty
 flask --app 'app:create_app' run --host 0.0.0.0 --port 8094
 ```

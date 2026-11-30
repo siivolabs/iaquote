@@ -9,7 +9,7 @@
 <body>
 <header class="topbar"><nav class="nav wrap">
   <a class="brand" href="{{ url_for('main.dashboard') }}"><span>IQ</span><b>IAQuote</b><small>v{{ config.VERSION }} · catalogue local</small></a>
-  <div class="links"><a href="{{ url_for('main.dashboard') }}">Tableau de bord</a><a href="{{ url_for('main.quote_new') }}">Nouveau devis</a><a href="{{ url_for('main.catalogue') }}">Catalogue</a><a href="{{ url_for('main.enrichment') }}">Enrichissement</a><a href="{{ url_for('main.history') }}">Historique</a></div>
+  <div class="links"><a href="{{ url_for('main.dashboard') }}">Tableau de bord</a><a href="{{ url_for('main.quote_new') }}">Nouveau devis</a><a href="{{ url_for('main.catalogue') }}">Catalogue</a><a href="{{ url_for('main.enrichment') }}">Enrichissement</a><a href="{{ url_for('main.history') }}">Historique</a><a href="{{ url_for('main.diagnostics') }}">Diagnostics</a></div>
 </nav></header>
 <main class="wrap page">
   {% with messages=get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="alert {{ category }}">{{ message }}</div>{% endfor %}{% endwith %}

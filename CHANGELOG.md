@@ -1,5 +1,16 @@
 # Journal des versions
 
+## 0.4.10 — Référentiel de tests et centre de diagnostics
+
+- Ajout de 39 diagnostics déterministes répartis en cinq catégories : classification, normalisation, compatibilités, contraintes commerciales et prestations.
+- Les diagnostics sont exécutables depuis `python -m app.diagnostics` et depuis l'écran d'administration **Diagnostics** ; l'interface et la ligne de commande utilisent exactement le même référentiel.
+- Chaque catégorie s'exécute dans un processus enfant prédéfini ; les accès SQLite et réseau sont bloqués, aucun appel Ollama n'est possible et aucune commande fournie par le navigateur n'est exécutée.
+- Les résultats affichent la version testée, les réussites, les défauts connus, les défauts corrigés et les nouvelles erreurs, avec le détail du composant et du résultat attendu.
+- L'état de référence v0.4.9 documente 11 défauts existants. Ils restent visibles comme défauts connus et ne sont ni masqués ni comptés comme réussites.
+- Aucun défaut fonctionnel de classification, normalisation ou compatibilité n'est corrigé dans cette version ; les règles commerciales, les prestations, les autres écrans et le moteur de génération restent inchangés.
+- Schéma SQLite 9, volume, identifiants, données, Docker, Ollama et variables de génération inchangés.
+- Version, santé, package Python et tag de publication mis à jour vers `0.4.10`.
+
 ## 0.4.9 — Proposition toujours consultable et budget non bloquant
 
 - Le budget TTC devient une cible commerciale et non un plafond : la tolérance fixe de 150 € ne bloque plus l'enregistrement.

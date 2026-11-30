@@ -8,6 +8,7 @@ import uuid
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 
 from .db import connect, health, utcnow
+from .diagnostics.runner import baseline_summary, category_cards, run_diagnostics
 from .services.catalog import effective_technical
 from .services.products import insert_compatible as _insert_product_compatible
 from .services.products import update_compatible as _update_product_compatible
@@ -91,6 +92,46 @@ def api_health():
         return jsonify(status="ok" if result == "ok" else "degraded", database=result, version=current_app.config["VERSION"])
     except Exception as exc:
         return jsonify(status="error", database=str(exc), version=current_app.config["VERSION"]), 503
+
+
+@bp.route("/admin/diagnostics", methods=["GET", "POST"])
+def diagnostics():
+    """Run only the predefined, isolated diagnostic suites.
+
+    No test name or command is accepted from the browser.  The runner starts a
+    child process with explicit database and network guards, then returns a
+    read-only report grouped by category.
+    """
+    result = None
+    error = None
+    selected = ""
+    if request.method == "POST":
+        selected = str(request.form.get("category") or "").strip()
+        try:
+            result = run_diagnostics(selected or None, version=current_app.config["VERSION"])
+        except (ValueError, RuntimeError) as exc:
+            error = str(exc)
+    return render_template(
+        "diagnostics.html",
+        categories=category_cards(),
+        baseline=baseline_summary(),
+        result=result,
+        selected=selected,
+        error=error,
+    )
+
+
+@bp.post("/api/admin/diagnostics")
+def api_diagnostics():
+    payload = request.get_json(silent=True) or request.form
+    category = str(payload.get("category") or "").strip()
+    try:
+        result = run_diagnostics(category or None, version=current_app.config["VERSION"])
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except RuntimeError as exc:
+        return jsonify(error=str(exc)), 409
+    return jsonify(result), 200 if result["ok"] else 500
 
 
 @bp.get("/catalogue")
