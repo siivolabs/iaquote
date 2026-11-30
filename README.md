@@ -1,18 +1,17 @@
-# IAQuote 0.4.7
+# IAQuote 0.4.8
 
-IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.7 fiabilise l'écriture dans les catalogues SQLite historiques et rend déterministes les contrôles techniques, l'intégration des prestations et l'arbitrage du budget gaming. Toutes les protections et fonctions de la V0.4.6 sont conservées.
+IAQuote est une application locale de préparation de propositions commerciales. La version 0.4.8 fiabilise l'écriture dans les catalogues SQLite historiques et rend déterministes les contrôles techniques, l'intégration des prestations et l'arbitrage du budget gaming. Toutes les protections et fonctions de la V0.4.7 sont conservées.
 
-## Correction V0.4.7
+## Nouveautés V0.4.8
 
-- les créations d'articles inspectent le schéma `products` existant et renseignent `imported_at` lorsqu'il est obligatoire ; les modifications le préservent ;
-- les écritures hardware, software, service et pack conservent un coût inconnu à `NULL`, valident le JSON, refusent les références en double et ne renvoient plus de page 500 brute pour une erreur SQLite attendue ;
-- sockets et générations CPU, DDR4/DDR5, DIMM/SO-DIMM, refroidissement, dimensions GPU/boîtier, puissance et connectique PSU sont contrôlés avant l'enregistrement d'une proposition ;
-- le NVMe reste obligatoire par défaut, hors exception SATA, réparation ou réemploi explicitement demandée ;
-- le coût complet de la plateforme CPU/carte mère/RAM/refroidissement est comparé au GPU après réservation des prestations ;
-- montage, mise à jour BIOS, installation système et licence Windows ont des rôles distincts et sont budgétés selon la demande ;
-- les alternatives préservent les prestations de la source et ne peuvent pas effondrer les performances graphiques ;
-- l'état vendeur distingue **Validée**, **À vérifier**, **Invalide** et **Corrigée** après revalidation complète ;
-- aucune donnée catalogue ne doit être réimportée ou réenrichie.
+- quatre cases explicites pilotent **Montage PC**, **Mise à jour BIOS**, **Installation Windows** et **Licence Windows** ; elles sont indépendantes et la licence reste décochée par défaut ;
+- les prestations cochées sont ajoutées par IAQuote, jamais choisies ou supprimées par Qwen3 ; une prestation cochée absente du catalogue interrompt la génération avec un message explicite ;
+- leur coût est réservé avant l'arbitrage matériel et les variantes reprennent exactement les choix de la proposition source ;
+- une couche de normalisation en lecture seule interprète les libellés enrichis français et hétérogènes sans modifier `technical_json` ; `manual_technical_json` reste prioritaire ;
+- `Support du processeur`, `Contrôleur mémoire`, `Format de mémoire`, `Ventilateur fourni`, `NVMe`, `Consommation`, `Longueur` et `Epaisseur` alimentent désormais les champs canoniques du validateur ;
+- `NVMe: Non` est reconnu comme une valeur négative : la présence du mot NVMe ne peut plus faire passer un SSD SATA pour un NVMe ;
+- sockets, DDR4/DDR5, DIMM/SO-DIMM, refroidisseur fourni, consommation et dimensions sont contrôlés à partir des valeurs normalisées ;
+- aucune donnée catalogue n'est réécrite, aucune migration de schéma n'est ajoutée et les demandes antérieures sans cases explicites conservent leur comportement historique.
 
 ## Protections conservées des V0.4.5 et V0.4.6
 
@@ -54,7 +53,7 @@ Le schéma 9 ajoute uniquement `generation_events_v4`. Chaque événement contie
 - données, identifiants et séquences SQLite historiques conservés ;
 - schéma V0.4 historique (`client_name`, `constraints_text`, propositions liées à la demande) et schéma compact pris en charge ;
 - aucune base SQLite incluse dans le dépôt ou l'archive ;
-- migration additive et idempotente vers le schéma 9 ; aucune table historique n'est reconstruite.
+- schéma 9 inchangé et initialisation idempotente ; aucune table historique n'est reconstruite.
 
 ## Variables de génération
 
@@ -73,12 +72,12 @@ Les limites peuvent être ajustées sans modifier la base. Augmenter le nombre d
 
 1. Sauvegarder le volume `iaquote_iaquote_data`.
 2. Publier le contenu de cette archive à la racine du dépôt.
-3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.7`.
+3. Attendre la réussite de la CI et la publication de `ghcr.io/siivolabs/iaquote:latest` et `ghcr.io/siivolabs/iaquote:0.4.8`.
 4. Dans Dockge : **Pull**, puis **Recreate/Deploy**.
 5. Ne pas supprimer le volume et ne pas modifier ses permissions.
 6. Vérifier : `curl -sS http://127.0.0.1:8094/api/health`.
 
-Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.7"}`.
+Réponse attendue : `{"database":"ok","status":"ok","version":"0.4.8"}`.
 
 ## Développement
 

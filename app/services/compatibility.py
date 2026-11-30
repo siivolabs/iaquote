@@ -4,6 +4,7 @@ import re
 from math import ceil
 
 from .catalog import effective_technical, normalize_key
+from .normalization import normalized_technical
 
 
 def _flatten(tech: dict, prefix: str = ""):
@@ -59,6 +60,9 @@ def _truth(value) -> bool | None:
 
 
 def _socket_set(row: dict | None, *names) -> set[str]:
+    canonical = normalized_technical(row or {})
+    if canonical.get("sockets"):
+        return set(canonical["sockets"])
     values = _values(effective_technical(row or {}), *names)
     text = normalize_key(" ".join(str(value) for value in values))
     return set(re.findall(r"\b(?:am[2345]|fm[12+]?|lga\s*\d{3,4}|strx\d*|tr4)\b", text))
@@ -88,6 +92,9 @@ def _power_value(row: dict | None, *names):
 
 def psu_wattage(row: dict | None) -> float | None:
     """Read nominal PSU power from JSON, with a designation fallback."""
+    canonical = normalized_technical(row or {})
+    if canonical.get("wattage_w"):
+        return float(canonical["wattage_w"])
     value = _power_value(
         row,
         "wattage", "power_w", "puissance_w", "rated_power", "rated_power_w",
@@ -104,6 +111,9 @@ def psu_wattage(row: dict | None) -> float | None:
 
 
 def memory_form_factor(row: dict | None) -> str | None:
+    canonical = normalized_technical(row or {})
+    if canonical.get("memory_form_factor"):
+        return str(canonical["memory_form_factor"])
     value = _value(
         effective_technical(row or {}),
         "memory_form_factor", "ram_form_factor", "form_factor", "format_memoire", "format_ram",
@@ -117,6 +127,9 @@ def memory_form_factor(row: dict | None) -> str | None:
 
 
 def memory_generations(row: dict | None) -> set[str]:
+    canonical = normalized_technical(row or {})
+    if canonical.get("memory_types"):
+        return set(canonical["memory_types"])
     values = _values(
         effective_technical(row or {}),
         "memory_type", "supported_memory", "supported_memory_types", "ram_type", "type_memoire", "ddr",
@@ -128,6 +141,11 @@ def memory_generations(row: dict | None) -> set[str]:
 
 
 def cpu_generation(row: dict | None) -> str | None:
+    canonical = normalized_technical(row or {})
+    if canonical.get("cpu_generation"):
+        explicit = str(canonical["cpu_generation"])
+        if "zen" not in explicit:
+            return explicit
     tech = effective_technical(row or {})
     explicit = _value(tech, "cpu_generation", "processor_generation", "generation_processeur", "generation")
     if explicit not in (None, ""):
@@ -186,17 +204,17 @@ def estimate_power(lines: list[dict], role_getter) -> dict:
     for row in lines:
         by_role.setdefault(role_getter(row), row)
     cpu, gpu = by_role.get("cpu"), by_role.get("gpu")
-    cpu_w = _power_value(
+    cpu_w = normalized_technical(cpu or {}).get("tdp_w") or _power_value(
         cpu, "tdp", "tdp_w", "power_w", "base_power_w", "processor_base_power",
         "ppt_w", "consumption_w", "consommation_w", "consommation", "puissance_cpu",
         "thermal_design_power", "puissance_de_base",
     )
-    gpu_w = _power_value(
+    gpu_w = normalized_technical(gpu or {}).get("power_w") or _power_value(
         gpu, "tdp", "tdp_w", "tgp", "tgp_w", "tbp", "tbp_w", "board_power",
         "board_power_w", "total_board_power", "power_w", "consumption_w",
         "consommation_w", "consommation", "puissance_gpu", "graphics_card_power",
     )
-    manufacturer = _power_value(
+    manufacturer = normalized_technical(gpu or {}).get("recommended_psu_w") or _power_value(
         gpu, "recommended_psu_w", "psu_required_w", "recommended_system_power_w",
         "recommended_power_supply", "alimentation_recommandee", "puissance_alimentation_recommandee",
     )
@@ -229,8 +247,10 @@ def check(lines: list[dict], role_getter) -> list[dict]:
 
     cpu, board = by_role.get("cpu"), by_role.get("motherboard")
     if cpu and board:
-        cs = _value(effective_technical(cpu), "socket", "cpu_socket", "socket_cpu")
-        bs = _value(effective_technical(board), "socket", "cpu_socket", "socket_cpu")
+        cpu_normalized = normalized_technical(cpu)
+        board_normalized = normalized_technical(board)
+        cs = cpu_normalized.get("socket") or _value(effective_technical(cpu), "socket", "cpu_socket", "socket_cpu", "support_du_processeur")
+        bs = board_normalized.get("socket") or _value(effective_technical(board), "socket", "cpu_socket", "socket_cpu", "support_du_processeur")
         cpu_sockets = _socket_set(cpu, "socket", "cpu_socket", "socket_cpu")
         board_sockets = _socket_set(board, "socket", "cpu_socket", "socket_cpu")
         if cpu_sockets and board_sockets and cpu_sockets.isdisjoint(board_sockets):
@@ -264,8 +284,8 @@ def check(lines: list[dict], role_getter) -> list[dict]:
 
     gpu, case = by_role.get("gpu"), by_role.get("case")
     if gpu and case:
-        length = _number(_value(effective_technical(gpu), "length_mm", "gpu_length", "longueur_mm"))
-        maximum = _number(_value(effective_technical(case), "max_gpu_length_mm", "gpu_clearance", "longueur_gpu_max"))
+        length = normalized_technical(gpu).get("length_mm") or _number(_value(effective_technical(gpu), "length_mm", "gpu_length", "longueur_mm", "longueur"))
+        maximum = normalized_technical(case).get("max_gpu_length_mm") or _number(_value(effective_technical(case), "max_gpu_length_mm", "gpu_clearance", "longueur_gpu_max"))
         if length and maximum and length > maximum:
             issues.append({"severity": "error", "rule": "gpu_length", "message": f"Carte graphique trop longue ({length:g} mm > {maximum:g} mm)."})
         elif not (length and maximum):
@@ -276,27 +296,32 @@ def check(lines: list[dict], role_getter) -> list[dict]:
     if cooler and cooling_kind(cooler) == "case_fan":
         issues.append({"severity": "error", "rule": "cpu_cooling_kind", "message": "Un ventilateur de boîtier ne peut pas remplacer un ventirad ou un watercooling CPU."})
     if cpu and cooler:
-        cs = _value(effective_technical(cpu), "socket", "cpu_socket", "socket_cpu")
-        supported = _value(effective_technical(cooler), "supported_sockets", "cpu_socket", "socket_cpu", "sockets")
+        cpu_normalized = normalized_technical(cpu)
+        cooler_normalized = normalized_technical(cooler)
+        cs = cpu_normalized.get("socket") or _value(effective_technical(cpu), "socket", "cpu_socket", "socket_cpu", "support_du_processeur")
+        supported = cooler_normalized.get("sockets") or _value(effective_technical(cooler), "supported_sockets", "cpu_socket", "socket_cpu", "sockets")
         cpu_sockets = _socket_set(cpu, "socket", "cpu_socket", "socket_cpu")
         cooler_sockets = _socket_set(cooler, "supported_sockets", "cpu_socket", "socket_cpu", "sockets")
         if cpu_sockets and cooler_sockets and cpu_sockets.isdisjoint(cooler_sockets):
             issues.append({"severity": "error", "rule": "cooler_socket", "message": f"Refroidissement CPU incompatible : socket {cs} absent des sockets pris en charge ({supported})."})
         elif not cooler_sockets:
             issues.append({"severity": "warning", "rule": "cooler_socket", "message": "Compatibilité socket du refroidissement CPU inconnue : vérification requise."})
-        cpu_tdp = _power_value(cpu, "tdp", "tdp_w", "thermal_design_power", "processor_base_power", "ppt_w")
-        cooler_capacity = _power_value(cooler, "cooling_capacity_w", "max_tdp_w", "tdp_support", "tdp_max")
+        cpu_tdp = cpu_normalized.get("tdp_w") or _power_value(cpu, "tdp", "tdp_w", "thermal_design_power", "processor_base_power", "ppt_w")
+        cooler_capacity = cooler_normalized.get("cooling_capacity_w") or _power_value(cooler, "cooling_capacity_w", "max_tdp_w", "tdp_support", "tdp_max")
         if cpu_tdp and cooler_capacity and cooler_capacity < cpu_tdp:
             issues.append({"severity": "error", "rule": "cooler_capacity", "message": f"Refroidissement CPU insuffisant ({cooler_capacity:g} W < {cpu_tdp:g} W)."})
         elif cpu_tdp and not cooler_capacity:
             issues.append({"severity": "warning", "rule": "cooler_capacity", "message": "Capacité thermique du refroidissement inconnue : vérification requise."})
         if case:
-            cooler_height = _power_value(cooler, "height_mm", "cooler_height_mm", "hauteur_mm")
-            case_height = _power_value(case, "max_cpu_cooler_height_mm", "cooler_clearance_mm", "hauteur_ventirad_max_mm")
+            cooler_height = cooler_normalized.get("cooler_height_mm") or _power_value(cooler, "height_mm", "cooler_height_mm", "hauteur_mm")
+            case_height = normalized_technical(case).get("max_cpu_cooler_height_mm") or _power_value(case, "max_cpu_cooler_height_mm", "cooler_clearance_mm", "hauteur_ventirad_max_mm")
             if cooler_height and case_height and cooler_height > case_height:
                 issues.append({"severity": "error", "rule": "cooler_height", "message": f"Ventirad trop haut pour le boîtier ({cooler_height:g} mm > {case_height:g} mm)."})
     if cpu and not cooler:
-        included = _value(effective_technical(cpu), "cooler_included", "included_cooler", "ventirad_inclus", "refroidissement_inclus")
+        cpu_normalized = normalized_technical(cpu)
+        included = cpu_normalized.get("cooler_included")
+        if included is None:
+            included = _value(effective_technical(cpu), "cooler_included", "included_cooler", "ventirad_inclus", "refroidissement_inclus", "ventilateur_fourni")
         text = _row_text(cpu)
         known_included = included is True or normalize_key(str(included or "")) in {"oui", "yes", "true", "inclus"} or "wraith" in text
         known_absent = included is False or normalize_key(str(included or "")) in {"non", "no", "false", "absent"} or bool(re.search(r"\btray\b|sans ventirad", text))

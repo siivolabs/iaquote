@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 0.4.8 — Prestations explicites et normalisation technique
+
+- Quatre cases indépendantes pilotent montage, mise à jour BIOS, installation Windows et licence Windows ; la licence est décochée par défaut.
+- Les prestations ne sont plus confiées à Qwen3 : IAQuote réserve leur coût, ajoute exactement les lignes cochées et refuse explicitement une prestation absente du catalogue.
+- Les variantes conservent les choix de prestations de la demande source et les lignes non cochées ne peuvent pas réapparaître.
+- Nouvelle couche de normalisation calculée en lecture seule, sans réécriture de `technical_json` et avec priorité aux corrections de `manual_technical_json`.
+- Interprétation des libellés enrichis réellement observés : `Support du processeur`, `Contrôleur mémoire`, `Format de mémoire`, `Ventilateur fourni`, `NVMe`, `Consommation`, `Longueur` et `Epaisseur`.
+- `NVMe: Non` est traité comme faux et ne peut plus être confondu avec un SSD NVMe du seul fait que la clé existe.
+- Les sockets, générations DDR, formats DIMM, refroidisseurs fournis, puissances et dimensions normalisés alimentent les filtres et le validateur déterministe.
+- Compatibilité ascendante maintenue pour les demandes anciennes sans instantané de cases ; schéma SQLite 9, volume Docker, identifiants et données enrichies inchangés.
+- Version, santé, package Python et tag Docker mis à jour vers `0.4.8`.
+
 ## 0.4.7 — Écriture historique et validation déterministe
 
 - Création et modification d'articles adaptées par `PRAGMA table_info(products)` : `imported_at` est renseigné à la création lorsqu'il existe, puis préservé à la modification ; aucun schéma historique n'est reconstruit.

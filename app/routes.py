@@ -54,6 +54,19 @@ def _history_rows(con, limit: int = 300):
         ORDER BY q.id DESC LIMIT ?""", (limit,)).fetchall()
 
 
+def _checkbox(value) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on", "oui"}
+
+
+def _service_options(payload) -> dict | None:
+    if not _checkbox(payload.get("services_explicit")):
+        return None
+    return {
+        role: _checkbox(payload.get(role))
+        for role in ("assembly", "bios_update", "os_install", "os_license")
+    }
+
+
 @bp.get("/")
 def dashboard():
     con = _db()
@@ -165,7 +178,7 @@ def _insert_run(con, run_id: str, quote_id: int | None):
     _insert_event(con, run_id, "preparation", 2, "Je prépare la demande et le suivi de génération.")
 
 
-def _worker(app, run_id: str, quote_id: int | None, request_id: int, needs: str, budget: float | None, constraints: str, variant: str, parent_id: int | None):
+def _worker(app, run_id: str, quote_id: int | None, request_id: int, needs: str, budget: float | None, constraints: str, variant: str, parent_id: int | None, service_options: dict | None = None):
     with app.app_context():
         con = connect(app.config["DATABASE_PATH"])
         def progress(stage: str, pct: int, meta: dict):
@@ -178,6 +191,7 @@ def _worker(app, run_id: str, quote_id: int | None, request_id: int, needs: str,
             proposal_id, result = generate_proposal(
                 con, app.config, quote_id, needs, budget, constraints,
                 variant, parent_id, progress, request_id=request_id,
+                service_options=service_options,
             )
             con.execute("""UPDATE generation_runs_v4 SET proposal_id=?,status='completed',stage='termine',progress=100,attempts=?,candidate_count=?,duration_ms=?,validation_errors_json='[]',prompt_chars=?,prompt_tokens=?,completion_tokens=?,model_calls=?,updated_at=? WHERE id=?""",
                 (proposal_id, result["attempts"], result["candidate_count"], result["duration_ms"], result.get("prompt_chars", 0), result.get("prompt_tokens", 0), result.get("completion_tokens", 0), result.get("model_calls", 0), utcnow(), run_id))
@@ -200,6 +214,7 @@ def start_generation():
     needs = str(payload.get("needs") or "").strip()
     constraints = str(payload.get("constraints") or "").strip()
     customer = str(payload.get("customer_name") or "").strip()
+    service_options = _service_options(payload)
     try:
         budget = float(payload["budget_ttc"]) if payload.get("budget_ttc") not in (None, "") else None
     except (TypeError, ValueError):
@@ -208,7 +223,7 @@ def start_generation():
         return jsonify(error="Les besoins du client sont obligatoires."), 400
     con = _db()
     try:
-        quote_id, request_id = create_quote(con, customer, needs, budget, constraints)
+        quote_id, request_id = create_quote(con, customer, needs, budget, constraints, service_options)
         run_id = str(uuid.uuid4())
         _insert_run(con, run_id, quote_id)
         con.commit()
@@ -219,7 +234,7 @@ def start_generation():
     finally:
         con.close()
     app = current_app._get_current_object()
-    threading.Thread(target=_worker, args=(app, run_id, quote_id, request_id, needs, budget, constraints, "main", None), daemon=True).start()
+    threading.Thread(target=_worker, args=(app, run_id, quote_id, request_id, needs, budget, constraints, "main", None, service_options), daemon=True).start()
     return jsonify(id=run_id, quote_id=quote_id, status="queued"), 202
 
 
@@ -263,6 +278,7 @@ def start_variant(proposal_id: int):
         if not req: return jsonify(error="Demande source introuvable."), 409
         extra = {"economic":"privilégier le coût sans perdre la cohérence", "performance":"privilégier les performances dans le budget", "amd":"processeur AMD", "intel":"processeur Intel", "watercooling":"refroidissement watercooling", "aircooling":"refroidissement à air"}[variant]
         constraints = f"{req['constraints']} ; variante : {extra}".strip(" ;")
+        service_options = req.get("_service_options")
         request_id = int(req["_request_id"])
         if _historical_requests(con):
             linked = con.execute(
@@ -277,7 +293,7 @@ def start_variant(proposal_id: int):
     finally:
         con.close()
     app = current_app._get_current_object()
-    threading.Thread(target=_worker, args=(app, run_id, quote_id, request_id, needs, budget, constraints, variant, proposal_id), daemon=True).start()
+    threading.Thread(target=_worker, args=(app, run_id, quote_id, request_id, needs, budget, constraints, variant, proposal_id, service_options), daemon=True).start()
     return jsonify(id=run_id, quote_id=quote_id or proposal["quote_id"], status="queued"), 202
 
 

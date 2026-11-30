@@ -15,6 +15,7 @@ from .compatibility import (
     memory_form_factor,
     psu_wattage,
 )
+from .normalization import normalized_technical
 from .ollama import OllamaError, generate_json
 from .pricing import calculate
 from ..db import utcnow
@@ -78,6 +79,34 @@ ROLE_BUDGET_SHARES = {
 }
 
 SERVICE_ROLES = {"assembly", "bios_update", "os_install", "os_license"}
+SERVICE_OPTION_ROLES = ("assembly", "bios_update", "os_install", "os_license")
+SERVICE_MARKER_RE = re.compile(r"\s*\[\[IAQUOTE_SERVICES:([a-z_,]*)\]\]\s*", re.I)
+
+
+def normalize_service_options(value: dict | None) -> dict[str, bool] | None:
+    """Normalize explicit seller choices; ``None`` keeps legacy text inference."""
+    if value is None:
+        return None
+    return {role: bool(value.get(role, False)) for role in SERVICE_OPTION_ROLES}
+
+
+def encode_service_options(constraints: str, value: dict | None) -> str:
+    options = normalize_service_options(value)
+    clean, _ = decode_service_options(constraints)
+    if options is None:
+        return clean
+    selected = ",".join(role for role in SERVICE_OPTION_ROLES if options[role])
+    return f"{clean} [[IAQUOTE_SERVICES:{selected}]]".strip()
+
+
+def decode_service_options(constraints: str) -> tuple[str, dict[str, bool] | None]:
+    text = str(constraints or "")
+    match = SERVICE_MARKER_RE.search(text)
+    if not match:
+        return text.strip(), None
+    selected = {item for item in match.group(1).lower().split(",") if item in SERVICE_ROLES}
+    clean = SERVICE_MARKER_RE.sub(" ", text)
+    return re.sub(r"\s+", " ", clean).strip(" ;"), {role: role in selected for role in SERVICE_OPTION_ROLES}
 
 ESSENTIAL_TECH_TERMS = {
     "cpu": ("socket", "core", "coeur", "thread", "frequency", "frequence", "tdp", "graphics", "graphique"),
@@ -152,7 +181,7 @@ def _available(row: dict) -> bool:
     return row.get("article_type") in {"service", "software", "pack"} or float(row.get("stock_shop") or 0) > 0 or float(row.get("stock_central") or 0) > 0
 
 
-def _request_profile(needs: str, constraints: str, variant: str = "main") -> dict:
+def _request_profile(needs: str, constraints: str, variant: str = "main", service_options: dict | None = None) -> dict:
     text = normalize_key(f"{needs} {constraints}")
     pc = any(token in f" {text} " for token in (" pc ", " ordinateur ", " gaming ", " config ", " tour ", " fortnite ", " roblox ", " dofus "))
     gaming = any(token in text for token in ("jeu", "gaming", "gamer", "fortnite", "roblox", "dofus", "minecraft"))
@@ -173,14 +202,20 @@ def _request_profile(needs: str, constraints: str, variant: str = "main") -> dic
     windows_requested = pc and any(token in text for token in (
         "windows", "licence systeme", "licence os", "license windows",
     ))
-    required_services = []
-    if assembled:
-        required_services.append("assembly")
-    if ready_to_use:
-        required_services.append("os_install")
-    if windows_requested:
-        required_services.append("os_license")
-    recommended = ["cooler", "bios_update", *required_services] if pc else []
+    explicit_services = normalize_service_options(service_options)
+    if explicit_services is None:
+        # Backward compatibility for requests created before V0.4.8.  New
+        # requests always carry explicit checkbox choices.
+        required_services = []
+        if assembled:
+            required_services.append("assembly")
+        if ready_to_use:
+            required_services.append("os_install")
+        if windows_requested:
+            required_services.append("os_license")
+    else:
+        required_services = [role for role in SERVICE_OPTION_ROLES if explicit_services[role]]
+    recommended = (["cooler", "bios_update", *required_services] if explicit_services is None else ["cooler", *required_services]) if pc else []
     priorities = []
     if "fortnite" in text:
         priorities.append("Fortnite/Unreal Engine : impact GPU prioritaire")
@@ -196,7 +231,8 @@ def _request_profile(needs: str, constraints: str, variant: str = "main") -> dic
     return {"text": text, "pc": pc, "gaming": gaming, "brand": brand, "variant": variant,
             "storage_exception": storage_exception,
             "assembled": assembled, "ready_to_use": ready_to_use,
-            "windows_requested": windows_requested, "required_services": required_services,
+            "windows_requested": windows_requested, "service_options": explicit_services,
+            "required_services": required_services,
             "required_roles": required, "recommended_roles": recommended,
             "priorities": priorities, "terms": terms}
 
@@ -221,13 +257,22 @@ def _chipset(row: dict) -> str | None:
 
 
 def _is_nvme(row: dict) -> bool:
+    canonical = normalized_technical(row)
+    if isinstance(canonical.get("nvme"), bool):
+        return bool(canonical["nvme"])
+    if canonical.get("storage_interface"):
+        return canonical["storage_interface"] in {"nvme", "pcie"}
     text = _row_text(row)
+    if re.search(r"\bnvme\s+(?:non|no|false)\b", text):
+        return False
     return bool(re.search(r"\bnvme\b|\bpcie\b|m[.]?2\s*(?:pcie|nvme)", text))
 
 
 def _commercially_allowed(row: dict, profile: dict) -> bool:
     role = _role(row)
     text = _row_text(row)
+    if role in SERVICE_ROLES and profile.get("service_options") is not None:
+        return role in profile.get("required_services", [])
     if role == "cpu" and profile["brand"]:
         if profile["brand"] == "amd" and not re.search(r"\bamd\b|\bryzen\b", text):
             return False
@@ -325,12 +370,12 @@ def _diverse_shortlist(ranked: list[tuple[float, dict]], role: str, budget: floa
     return selected
 
 
-def _candidate_rows(con, needs: str = "", budget: float | None = None, constraints: str = "", limit_per_group: int = 6, max_candidates: int = 60, variant: str = "main") -> list[dict]:
+def _candidate_rows(con, needs: str = "", budget: float | None = None, constraints: str = "", limit_per_group: int = 6, max_candidates: int = 60, variant: str = "main", service_options: dict | None = None) -> list[dict]:
     rows = [dict(r) for r in con.execute("""SELECT * FROM products
         WHERE active=1 AND COALESCE(commercial_status,'active')!='retired'
         ORDER BY (COALESCE(stock_shop,0)>0) DESC, (COALESCE(stock_central,0)>0) DESC, COALESCE(sales_28d,0) DESC""")]
     rows = [row for row in rows if _available(row)]
-    profile = _request_profile(needs, constraints, variant)
+    profile = _request_profile(needs, constraints, variant, service_options)
     rows = [row for row in rows if _commercially_allowed(row, profile)]
     reserved_services, _ = _service_reservation(rows, profile)
     hardware_budget = max(0.0, float(budget) - reserved_services) if budget is not None else None
@@ -345,6 +390,12 @@ def _candidate_rows(con, needs: str = "", budget: float | None = None, constrain
     ordered_roles = preferred_roles + [r for r in grouped if r not in preferred_roles]
     for role in ordered_roles:
         ranked = grouped.get(role, [])
+        if role in SERVICE_ROLES:
+            if ranked:
+                row = min((row for _, row in ranked), key=lambda item: (_price(item), item["code"]))
+                if row["code"] not in seen:
+                    selected.append(row); seen.add(row["code"])
+            continue
         role_limit = limit_per_group if role in preferred_roles else max(2, limit_per_group // 3)
         role_budget = budget if role in SERVICE_ROLES else hardware_budget
         for row in _diverse_shortlist(ranked, role, role_budget, role_limit):
@@ -352,9 +403,15 @@ def _candidate_rows(con, needs: str = "", budget: float | None = None, constrain
                 selected.append(row); seen.add(row["code"])
     # Include a small global relevance tail for accessories explicitly requested by the client.
     for _, row in sorted(((_candidate_score(r, profile, hardware_budget), r) for r in rows), key=lambda pair: -pair[0])[:12]:
+        if _role(row) in SERVICE_ROLES:
+            continue
         if row["code"] not in seen:
             selected.append(row); seen.add(row["code"])
-    return selected[:max_candidates]
+    # Required services are deterministic and must never disappear because the
+    # hardware candidate ceiling was reached.
+    services = [row for row in selected if _role(row) in SERVICE_ROLES]
+    hardware = [row for row in selected if _role(row) not in SERVICE_ROLES]
+    return hardware[:max_candidates] + services
 
 
 def _clean_text(value: object, limit: int) -> str:
@@ -362,6 +419,12 @@ def _clean_text(value: object, limit: int) -> str:
 
 
 def _essential_technical(row: dict) -> dict:
+    canonical = normalized_technical(row)
+    if canonical:
+        return {
+            _clean_text(key, 50): value
+            for key, value in list(canonical.items())[:12]
+        }
     technical = effective_technical(_DictRow(row))
     if not isinstance(technical, dict):
         return {}
@@ -472,8 +535,12 @@ def _normalize_request(row) -> dict | None:
     data["_request_id"] = data.get("id")
     data["customer_name"] = data.get("customer_name", data.get("client_name", ""))
     data["client_name"] = data.get("client_name", data.get("customer_name", ""))
-    data["constraints"] = data.get("constraints", data.get("constraints_text", ""))
-    data["constraints_text"] = data.get("constraints_text", data.get("constraints", ""))
+    raw_constraints = data.get("constraints", data.get("constraints_text", ""))
+    clean_constraints, service_options = decode_service_options(raw_constraints)
+    data["_constraints_raw"] = raw_constraints
+    data["_service_options"] = service_options
+    data["constraints"] = clean_constraints
+    data["constraints_text"] = clean_constraints
     return data
 
 
@@ -515,8 +582,8 @@ def _budget_ceiling(budget: float | None, tolerance: float = 150.0) -> float | N
     return round(float(budget) + max(0.0, float(tolerance)), 2) if budget is not None else None
 
 
-def _prompt(needs: str, budget: float | None, constraints: str, candidates: list[dict], variant: str = "main", parent: list[dict] | None = None, errors: list[str] | None = None, previous: dict | None = None, budget_tolerance: float = 150.0, knowledge_limit: int = 120) -> str:
-    profile = _request_profile(needs, constraints, variant)
+def _prompt(needs: str, budget: float | None, constraints: str, candidates: list[dict], variant: str = "main", parent: list[dict] | None = None, errors: list[str] | None = None, previous: dict | None = None, budget_tolerance: float = 150.0, knowledge_limit: int = 120, service_options: dict | None = None) -> str:
+    profile = _request_profile(needs, constraints, variant, service_options)
     reserved_services, service_detail = _service_reservation(candidates, profile)
     hardware_budget = max(0.0, float(budget) - reserved_services) if budget is not None else None
     request = {
@@ -527,6 +594,7 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
         "plafond_commercial_ttc": _budget_ceiling(budget, budget_tolerance),
         "fonctions_indispensables": profile["required_roles"],
         "prestations_indispensables": profile["required_services"],
+        "prestations_gerees_par_iaquote": "Ne pas sélectionner de prestation : IAQuote ajoute exactement les cases cochées par le vendeur.",
         "fonctions_a_prevoir_si_disponibles": profile["recommended_roles"],
         "cout_prestations_reserve_ttc": reserved_services,
         "detail_prestations_reservees": service_detail,
@@ -559,7 +627,7 @@ def _prompt(needs: str, budget: float | None, constraints: str, candidates: list
             "preferer le budget cible ; justifier tout depassement dans un argument",
         ],
         "demande": request,
-        "catalogue_compact": [_compact(r, knowledge_limit) for r in candidates],
+        "catalogue_compact": [_compact(r, knowledge_limit) for r in candidates if _role(r) not in SERVICE_ROLES],
     }
     if errors:
         payload["correction_ciblee"] = {
@@ -591,6 +659,25 @@ def _normalize_ai_output(data: dict, candidates: list[dict]) -> dict:
     if len(arguments) != 3:
         raise ValueError("Le modèle doit fournir exactement trois arguments commerciaux.")
     return {"title": str(data.get("title") or "Proposition IA")[:160], "summary": str(data.get("summary") or "")[:2000], "arguments": arguments, "lines": lines}
+
+
+def _apply_required_services(selection: dict, candidates: list[dict], profile: dict) -> dict:
+    """Replace every model service choice with the seller's exact checkboxes."""
+    if profile.get("service_options") is None:
+        return selection
+    by_code = {row["code"]: row for row in candidates}
+    hardware_lines = [
+        line for line in selection["lines"]
+        if _role(by_code[line["code"]]) not in SERVICE_ROLES
+    ]
+    selected_services = []
+    for role in profile.get("required_services", []):
+        matches = [row for row in candidates if _role(row) == role]
+        if not matches:
+            raise ValueError(f"Prestation cochée indisponible dans le catalogue : {role}")
+        chosen = min(matches, key=lambda row: (_price(row), row["code"]))
+        selected_services.append({"code": chosen["code"], "quantity": 1.0})
+    return {**selection, "lines": [*hardware_lines, *selected_services]}
 
 
 def _remove_pack_duplicates(con, lines: list[dict]) -> tuple[list[dict], list[str]]:
@@ -656,7 +743,7 @@ def _case_features(row: dict) -> set[str]:
     return {name for name, tokens in signals.items() if any(token in text for token in tokens)}
 
 
-def _validate_selection(con, selection: dict, candidates: list[dict], needs: str, budget: float | None, constraints: str, budget_tolerance: float = 150.0, variant: str = "main", parent: list[dict] | None = None) -> tuple[list[str], list[dict], list[dict]]:
+def _validate_selection(con, selection: dict, candidates: list[dict], needs: str, budget: float | None, constraints: str, budget_tolerance: float = 150.0, variant: str = "main", parent: list[dict] | None = None, service_options: dict | None = None) -> tuple[list[str], list[dict], list[dict]]:
     by_code = {row["code"]: row for row in candidates}
     normalized, _ = _remove_pack_duplicates(con, selection["lines"])
     chosen = []
@@ -670,7 +757,7 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
         chosen.append(copy)
         if not _available(copy):
             errors.append(f"Article indisponible : {copy['code']}")
-    profile = _request_profile(needs, constraints, variant)
+    profile = _request_profile(needs, constraints, variant, service_options)
     roles = {_role(row) for row in chosen}
     comparison_warnings: list[dict] = []
     for role in profile["required_roles"]:
@@ -686,6 +773,9 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
                 "rule": f"service_unavailable_{role}",
                 "message": f"Prestation indisponible dans le catalogue : {role}. Le devis doit être vérifié avant présentation.",
             })
+    if profile.get("service_options") is not None:
+        for role in sorted((roles & SERVICE_ROLES) - set(profile["required_services"])):
+            errors.append(f"Prestation non cochée ajoutée à tort : {role}")
     if profile["brand"]:
         cpus = [row for row in chosen if _role(row) == "cpu"]
         if not cpus or profile["brand"] not in normalize_key(" ".join(str(cpus[0].get(k) or "") for k in ("brand", "designation"))):
@@ -722,26 +812,28 @@ def _validate_selection(con, selection: dict, candidates: list[dict], needs: str
                     f"{selected_price:.2f} € sélectionnés alors que {best['designation']} à {_price(best):.2f} € "
                     "est disponible sans bénéfice bureautique justifié"
                 )
-        cpu = next((row for row in chosen if _role(row) == "cpu"), None)
-        board = next((row for row in chosen if _role(row) == "motherboard"), None)
-        bios_required = bios_update_required(cpu, board) if cpu and board else None
-        if bios_required is True and "bios_update" not in roles:
-            if any(_role(row) == "bios_update" for row in candidates):
-                errors.append("Mise à jour BIOS requise mais prestation absente de la proposition")
-            else:
+        # Requests created before V0.4.8 had no checkbox snapshot; retain their
+        # historical BIOS inference.  For every new request, the checkbox is
+        # authoritative and no technical inference may add or remove the line.
+        if profile.get("service_options") is None:
+            cpu = next((row for row in chosen if _role(row) == "cpu"), None)
+            board = next((row for row in chosen if _role(row) == "motherboard"), None)
+            bios_required = bios_update_required(cpu, board) if cpu and board else None
+            if bios_required is True and "bios_update" not in roles:
+                if any(_role(row) == "bios_update" for row in candidates):
+                    errors.append("Mise à jour BIOS requise mais prestation absente de la proposition")
+                else:
+                    comparison_warnings.append({
+                        "severity": "warning", "rule": "bios_update_unavailable",
+                        "message": "Mise à jour BIOS requise, mais aucune prestation correspondante n'est disponible dans le catalogue.",
+                    })
+            elif bios_required is False and "bios_update" in roles:
+                errors.append("Prestation BIOS injustifiée : le catalogue indique que le couple CPU/carte mère n'exige pas de mise à jour")
+            elif bios_required is None and "bios_update" in roles:
                 comparison_warnings.append({
-                    "severity": "warning",
-                    "rule": "bios_update_unavailable",
-                    "message": "Mise à jour BIOS requise, mais aucune prestation correspondante n'est disponible dans le catalogue.",
+                    "severity": "warning", "rule": "bios_update_unknown",
+                    "message": "La nécessité de la mise à jour BIOS sélectionnée n'est pas documentée : validation vendeur requise.",
                 })
-        elif bios_required is False and "bios_update" in roles:
-            errors.append("Prestation BIOS injustifiée : le catalogue indique que le couple CPU/carte mère n'exige pas de mise à jour")
-        elif bios_required is None and "bios_update" in roles:
-            comparison_warnings.append({
-                "severity": "warning",
-                "rule": "bios_update_unknown",
-                "message": "La nécessité de la mise à jour BIOS sélectionnée n'est pas documentée : validation vendeur requise.",
-            })
 
     if parent:
         if _configuration_signature(chosen) == _configuration_signature(parent):
@@ -908,8 +1000,9 @@ def _insert_proposal(con, relation_id: int, variant: str, parent_id: int | None,
     return proposal_id
 
 
-def create_quote(con, customer_name: str, needs: str, budget: float | None, constraints: str) -> tuple[int, int]:
+def create_quote(con, customer_name: str, needs: str, budget: float | None, constraints: str, service_options: dict | None = None) -> tuple[int, int]:
     now = utcnow()
+    stored_constraints = encode_service_options(constraints, service_options)
     # The quotes table predates the V0.4 proposal tables.  Real V0.3 databases
     # retain four NOT NULL columns (client_need, budget_ttc, strategy and
     # quote_json), while a new V0.4 installation has the smaller schema from
@@ -923,7 +1016,7 @@ def create_quote(con, customer_name: str, needs: str, budget: float | None, cons
                 "customer_name": customer_name,
                 "client_need": needs,
                 "budget_ttc": budget,
-                "constraints": constraints,
+                "constraints": stored_constraints,
             },
         },
         ensure_ascii=False,
@@ -949,10 +1042,10 @@ def create_quote(con, customer_name: str, needs: str, budget: float | None, cons
         # Compact V0.4.2 layout.
         "quote_id": qid,
         "customer_name": customer_name,
-        "constraints": constraints,
+        "constraints": stored_constraints,
         # Original V0.4 production layout.
         "client_name": customer_name,
-        "constraints_text": constraints,
+        "constraints_text": stored_constraints,
         "status": "generating",
         "selected_proposal_id": None,
         # Shared fields.
@@ -964,7 +1057,7 @@ def create_quote(con, customer_name: str, needs: str, budget: float | None, cons
     return qid, rid
 
 
-def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budget: float | None, constraints: str, variant: str = "main", parent_id: int | None = None, progress: Callable[[str, int, dict], None] | None = None, request_id: int | None = None) -> tuple[int, dict]:
+def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budget: float | None, constraints: str, variant: str = "main", parent_id: int | None = None, progress: Callable[[str, int, dict], None] | None = None, request_id: int | None = None, service_options: dict | None = None) -> tuple[int, dict]:
     started = time.monotonic()
     notify = progress or (lambda stage, pct, meta: None)
     notify("analyse", 12, {"message": "J'analyse les besoins du client, l'usage principal et les contraintes."})
@@ -972,14 +1065,17 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
         con, needs, budget, constraints,
         int(config.get("GENERATION_CANDIDATES_PER_ROLE", 6)),
         int(config.get("GENERATION_MAX_CANDIDATES", 60)),
-        variant,
+        variant, service_options,
     )
     if not candidates:
         raise ValueError("Aucun article disponible ne correspond au catalogue exploitable.")
-    profile = _request_profile(needs, constraints, variant)
+    profile = _request_profile(needs, constraints, variant, service_options)
     missing_pool = [role for role in profile["required_roles"] if not any(_role(row) == role for row in candidates)]
     if missing_pool:
         raise ValueError("Le catalogue disponible ne contient pas les composants requis : " + ", ".join(missing_pool))
+    missing_services = [role for role in profile["required_services"] if not any(_role(row) == role for row in candidates)]
+    if missing_services:
+        raise ValueError("Les prestations cochées sont absentes du catalogue : " + ", ".join(missing_services))
     notify("preselection", 30, {
         "candidate_count": len(candidates),
         "message": f"Je compare {len(candidates)} articles disponibles après élimination des choix inadaptés.",
@@ -1011,6 +1107,7 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
             needs, budget, constraints, candidates, variant, parent, errors, previous,
             float(config.get("GENERATION_BUDGET_TOLERANCE", 150)),
             int(config.get("GENERATION_KNOWLEDGE_CHARS", 120)),
+            service_options,
         )
         telemetry["prompt_chars"] += len(prompt)
         telemetry["model_calls"] += 1
@@ -1027,6 +1124,7 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
         })
         try:
             selection = _normalize_ai_output(data, candidates)
+            selection = _apply_required_services(selection, candidates, profile)
         except (ValueError, KeyError, TypeError) as exc:
             errors = [str(exc)]
             continue
@@ -1040,6 +1138,7 @@ def generate_proposal(con, config: dict, quote_id: int | None, needs: str, budge
             float(config.get("GENERATION_BUDGET_TOLERANCE", 150)),
             variant,
             parent,
+            service_options,
         )
         if errors:
             if attempt < max_attempts:
